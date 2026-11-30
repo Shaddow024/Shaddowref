@@ -68,7 +68,9 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 ## Testing approach
 
 - **TDD for `shaddowref-core`** and other pure logic (decode, format, commands): write failing tests first, then implement.
-- The GTK layer (rendering, gestures, DnD) is kept thin and verified by running the app. To screenshot it on niri:
+- The GTK layer (rendering, gestures, DnD) is kept thin and verified by running the app.
+  **The app is single-instance:** if the user has it open, launching it again forwards the files to their window.
+  For test runs always use `SHADDOWREF_NON_UNIQUE=1` to get a separate process. To screenshot it on niri:
   `niri msg action screenshot-window --id <id> --write-to-disk false && wl-paste --type image/png > shot.png`
   (get the id from `niri msg --json windows`). Note that this overwrites the user's clipboard.
 
@@ -89,7 +91,7 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 
 - [x] M0 scaffold: workspace, window, empty canvas widget, config loading
 - [x] M1 canvas: camera, pan/zoom at cursor, render images, frame-all
-- [ ] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
+- [x] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
 - [ ] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
 - [ ] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [ ] M5 IPC: socket server + `shaddowref-ipc`

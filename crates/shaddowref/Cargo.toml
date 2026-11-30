@@ -11,3 +11,5 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 gtk4 = { workspace = true, features = ["v4_20"] }
 image.workspace = true
+ureq = "3.5.2"
+base64 = "0.23.1"

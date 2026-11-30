@@ -9,6 +9,9 @@ use shaddowref_core::keymap::Keymap;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+/// Width of the highlight border shown while a drag hovers (pixels).
+const DROP_BORDER_WIDTH: f32 = 3.0;
+
 #[derive(Default)]
 pub struct CanvasWidget {
     pub board: RefCell<Board>,
@@ -25,6 +28,8 @@ pub struct CanvasWidget {
     pub pinch_applied: Cell<f64>,
     /// `frame_all` was requested before the widget had a size.
     pub pending_frame: Cell<bool>,
+    /// A drag is hovering over the canvas.
+    pub drop_hover: Cell<bool>,
     pub keep_alive: RefCell<Vec<glib::Object>>,
 }
 
@@ -49,6 +54,7 @@ impl ObjectImpl for CanvasWidget {
         obj.set_vexpand(true);
         obj.set_overflow(gtk::Overflow::Hidden);
         super::input::install(&obj);
+        crate::import::dnd::install(&obj);
     }
 }
 
@@ -101,6 +107,16 @@ impl WidgetImpl for CanvasWidget {
                 // Not decoded yet / missing: draw a neutral placeholder.
                 None => snapshot.append_color(&gdk::RGBA::new(0.3, 0.3, 0.3, 1.0), &rect),
             }
+        }
+
+        if self.drop_hover.get() {
+            let bounds = graphene::Rect::new(0.0, 0.0, viewport.x as f32, viewport.y as f32);
+            let accent = gdk::RGBA::new(0.35, 0.6, 1.0, 0.8);
+            snapshot.append_border(
+                &gsk::RoundedRect::from_rect(bounds, 0.0),
+                &[DROP_BORDER_WIDTH; 4],
+                &[accent; 4],
+            );
         }
     }
 }

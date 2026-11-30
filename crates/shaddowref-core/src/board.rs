@@ -116,9 +116,48 @@ impl Board {
     }
 }
 
+/// Top-left positions for laying `sizes` out in a top-aligned row, `gap` apart,
+/// with the row's bounding box centered on `center`.
+pub fn row_layout(sizes: &[Vec2], center: Vec2, gap: f64) -> Vec<Vec2> {
+    if sizes.is_empty() {
+        return Vec::new();
+    }
+    let total_w = sizes.iter().map(|s| s.x).sum::<f64>() + gap * (sizes.len() - 1) as f64;
+    let max_h = sizes.iter().map(|s| s.y).fold(0.0, f64::max);
+    let top = center.y - max_h / 2.0;
+    let mut x = center.x - total_w / 2.0;
+    sizes
+        .iter()
+        .map(|s| {
+            let p = Vec2::new(x, top);
+            x += s.x + gap;
+            p
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_layout_empty() {
+        assert!(row_layout(&[], Vec2::ZERO, 10.0).is_empty());
+    }
+
+    #[test]
+    fn row_layout_single_is_centered() {
+        let p = row_layout(&[Vec2::new(100.0, 50.0)], Vec2::new(500.0, 500.0), 10.0);
+        assert_eq!(p, vec![Vec2::new(450.0, 475.0)]);
+    }
+
+    #[test]
+    fn row_layout_multiple_top_aligned_with_gap() {
+        let sizes = [Vec2::new(100.0, 50.0), Vec2::new(40.0, 100.0)];
+        // total width 100 + 10 + 40 = 150, height 100
+        let p = row_layout(&sizes, Vec2::new(0.0, 0.0), 10.0);
+        assert_eq!(p, vec![Vec2::new(-75.0, -50.0), Vec2::new(35.0, -50.0)]);
+    }
 
     fn item(board: &mut Board, pos: (f64, f64), size: (f64, f64)) -> ImageItem {
         ImageItem {

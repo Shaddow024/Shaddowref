@@ -31,6 +31,15 @@ An explicit binding for a modified combo (e.g. `ctrl+h`) takes precedence over t
 | `1`, `KP_1` | Zoom to 100% | `zoom-reset` |
 | `f`, `Home` | Frame all images | `frame-all` |
 
+## Import
+
+| Keys | Action | Action id |
+|---|---|---|
+| `ctrl+v` | Paste image(s) from clipboard at the pointer | `paste` |
+| `ctrl+shift+i` | Import images via file dialog | `import-images` |
+
+Drag-and-drop works from file managers and browsers (also Flatpak-sandboxed ones); images land centered on the drop point.
+
 Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwise at the window center.
 
 ## Mouse & touchpad (not rebindable yet)

@@ -83,6 +83,8 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     FrameAll,
+    Paste,
+    ImportImages,
 }
 
 impl Action {
@@ -141,6 +143,8 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("KP_1", Action::ZoomReset),
     ("f", Action::FrameAll),
     ("Home", Action::FrameAll),
+    ("ctrl+v", Action::Paste),
+    ("ctrl+shift+i", Action::ImportImages),
 ];
 
 #[derive(Debug, Clone)]
@@ -323,12 +327,40 @@ mod tests {
     }
 
     #[test]
+    fn default_bindings_do_not_shadow_step_variants() {
+        // e.g. binding ctrl+o to something would break coarse zoom-out on `o`.
+        let km = Keymap::default();
+        for (spec, action) in DEFAULT_BINDINGS {
+            let combo = KeyCombo::parse(spec).unwrap();
+            if !action.is_scalable() || combo.mods != Modifiers::default() {
+                continue;
+            }
+            for (mods, step) in [(shift(), Step::Fine), (ctrl(), Step::Coarse)] {
+                let variant = KeyCombo {
+                    mods,
+                    key: combo.key.clone(),
+                };
+                assert_eq!(
+                    km.resolve(&variant),
+                    Some((*action, step)),
+                    "{variant:?} is shadowed"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ctrl_v_pastes() {
+        assert_eq!(resolve("ctrl+v"), Some((Action::Paste, Step::Normal)));
+    }
+
+    #[test]
     fn scalable_actions() {
         use Action::*;
         for a in [PanLeft, PanDown, PanUp, PanRight, ZoomIn, ZoomOut] {
             assert!(a.is_scalable(), "{a:?}");
         }
-        for a in [ZoomReset, FrameAll] {
+        for a in [ZoomReset, FrameAll, Paste, ImportImages] {
             assert!(!a.is_scalable(), "{a:?}");
         }
     }

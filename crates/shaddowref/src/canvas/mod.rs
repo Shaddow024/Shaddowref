@@ -8,7 +8,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk4 as gtk;
-use shaddowref_core::board::{Command, ImageItem};
+use shaddowref_core::board::{Command, ImageItem, row_layout};
 use shaddowref_core::config::Config;
 use shaddowref_core::geometry::Vec2;
 use shaddowref_core::keymap::{Action, Step};
@@ -55,25 +55,55 @@ impl CanvasWidget {
 
     /// Add a decoded image to the right of the existing content.
     pub fn add_image(&self, img: &LoadedImage) {
+        let pos = self.imp().board.borrow().next_placement(PLACEMENT_GAP);
+        self.insert_image(img, pos);
+        self.queue_draw();
+    }
+
+    /// Add images in a row centered on `center` (world coordinates).
+    pub fn add_images_at(&self, imgs: &[LoadedImage], center: Vec2) {
+        if imgs.is_empty() {
+            return;
+        }
+        let sizes: Vec<Vec2> = imgs
+            .iter()
+            .map(|i| Vec2::new(i.decoded.width as f64, i.decoded.height as f64))
+            .collect();
+        let positions = row_layout(&sizes, center, PLACEMENT_GAP);
+        for (img, pos) in imgs.iter().zip(positions) {
+            self.insert_image(img, pos);
+        }
+        self.queue_draw();
+    }
+
+    fn insert_image(&self, img: &LoadedImage, position: Vec2) {
         let imp = self.imp();
         imp.textures
             .borrow_mut()
             .entry(img.asset.clone())
             .or_insert_with(|| img.texture());
-
         let mut board = imp.board.borrow_mut();
         let item = ImageItem {
             id: board.alloc_id(),
             asset: img.asset.clone(),
-            position: board.next_placement(PLACEMENT_GAP),
+            position,
             size: Vec2::new(img.decoded.width as f64, img.decoded.height as f64),
             scale: 1.0,
         };
         if let Err(e) = board.apply(Command::AddImage(item)) {
             tracing::error!("add image: {e}");
         }
-        drop(board);
-        self.queue_draw();
+    }
+
+    pub fn screen_to_world(&self, p: Vec2) -> Vec2 {
+        self.imp().camera.borrow().screen_to_world(p)
+    }
+
+    /// Highlight the canvas while a drag hovers over it.
+    pub fn set_drop_hover(&self, hover: bool) {
+        if self.imp().drop_hover.replace(hover) != hover {
+            self.queue_draw();
+        }
     }
 
     /// Fit all content into view. Deferred until the widget has a size.
@@ -93,7 +123,7 @@ impl CanvasWidget {
     }
 
     /// Where zoom keyboard shortcuts anchor: the pointer if it's over us, else the center.
-    fn zoom_anchor(&self) -> Vec2 {
+    pub fn zoom_anchor(&self) -> Vec2 {
         self.imp()
             .pointer
             .get()
@@ -134,6 +164,8 @@ impl CanvasWidget {
             Action::ZoomOut => self.zoom_at(self.zoom_anchor(), 1.0 / zoom),
             Action::ZoomReset => self.reset_zoom(),
             Action::FrameAll => self.frame_all(),
+            Action::Paste => crate::import::paste(self),
+            Action::ImportImages => crate::import::open_dialog(self),
         }
     }
 }

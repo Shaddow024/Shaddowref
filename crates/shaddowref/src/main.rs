@@ -24,9 +24,14 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
+    let mut flags = gio::ApplicationFlags::HANDLES_OPEN;
+    // Dev/testing: run a separate process instead of forwarding to a running instance.
+    if std::env::var_os("SHADDOWREF_NON_UNIQUE").is_some() {
+        flags |= gio::ApplicationFlags::NON_UNIQUE;
+    }
     let app = gtk::Application::builder()
         .application_id(APP_ID)
-        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .flags(flags)
         .build();
 
     app.connect_activate(|app| {

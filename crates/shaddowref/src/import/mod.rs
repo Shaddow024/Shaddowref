@@ -1,13 +1,30 @@
-//! Getting images onto the board. M1: files from the command line.
-//! M2 adds drag-and-drop, clipboard and URL fetching.
+//! Getting images onto the board: command-line files, drag-and-drop, clipboard, file dialog.
+//!
+//! Drops and pastes share one pipeline:
+//! 1. [`gather`] reads every supported format the source offers (file list, raw image
+//!    bytes, text). For drops this happens before `Drop::finish`.
+//! 2. [`resolve`] tries them in order (local files → raw image bytes → URLs found
+//!    in files/text) and stops at the first strategy that yields images.
+//!
+//! Run with `RUST_LOG=shaddowref=debug` to see what each drop/paste offers (the "DnD inspector").
 
 pub mod decode;
+pub mod dnd;
+pub mod fetch;
+pub mod payload;
 
 use crate::canvas::CanvasWidget;
+use anyhow::{Context as _, bail};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
+use payload::Target;
 use shaddowref_core::board::AssetId;
+use shaddowref_core::config::ImportConfig;
+use std::time::Duration;
+
+/// Cap for text payloads read from drops / the clipboard.
+const MAX_TEXT_BYTES: usize = 10 * 1024 * 1024;
 
 /// A decoded image ready to become a texture. Built on a worker thread.
 pub struct LoadedImage {
@@ -29,41 +46,298 @@ impl LoadedImage {
     }
 }
 
-fn read_and_decode(file: &gio::File, max_dim: u32) -> anyhow::Result<LoadedImage> {
-    let (bytes, _etag) = file.load_contents(gio::Cancellable::NONE)?;
-    let asset = AssetId::from_bytes(&bytes);
-    let decoded = decode::decode(&bytes, max_dim)?;
-    Ok(LoadedImage { asset, decoded })
+fn decode_bytes(bytes: &[u8], cfg: &ImportConfig) -> anyhow::Result<LoadedImage> {
+    Ok(LoadedImage {
+        asset: AssetId::from_bytes(bytes),
+        decoded: decode::decode(bytes, cfg.max_image_dimension)?,
+    })
 }
 
-/// Decode `files` in the background and add them to the canvas in order, then frame everything.
-pub fn load_files(canvas: &CanvasWidget, files: Vec<gio::File>) {
-    let max_dim = canvas.config().import.max_image_dimension;
-    let canvas = canvas.clone();
-    glib::spawn_future_local(async move {
-        // Start every decode at once; collect in order so placement stays deterministic.
-        let handles: Vec<_> = files
-            .into_iter()
-            .map(|f| {
-                let name = f.parse_name().to_string();
-                (
-                    name,
-                    gio::spawn_blocking(move || read_and_decode(&f, max_dim)),
-                )
-            })
-            .collect();
-        let mut added = 0;
-        for (name, handle) in handles {
-            match handle.await {
-                Ok(Ok(img)) => {
-                    canvas.add_image(&img);
-                    added += 1;
-                }
-                Ok(Err(e)) => tracing::warn!("could not load {name}: {e:#}"),
-                Err(_) => tracing::error!("decoder panicked on {name}"),
+/// Fetch and decode one target. Blocking: run on a worker thread.
+fn load_target(target: &Target, cfg: &ImportConfig) -> anyhow::Result<LoadedImage> {
+    let bytes = match target {
+        Target::Http(url) => fetch::download(
+            url,
+            Duration::from_secs(cfg.download_timeout_secs),
+            fetch::MAX_DOWNLOAD_BYTES,
+        )?,
+        Target::FileUri(uri) => gio::File::for_uri(uri)
+            .load_contents(gio::Cancellable::NONE)?
+            .0
+            .to_vec(),
+        Target::Data(bytes) => bytes.clone(),
+    };
+    decode_bytes(&bytes, cfg)
+}
+
+fn describe(target: &Target) -> String {
+    match target {
+        Target::Http(u) | Target::FileUri(u) => u.clone(),
+        Target::Data(b) => format!("data URI ({} bytes)", b.len()),
+    }
+}
+
+/// Load all targets concurrently on worker threads; results keep the input order.
+/// Failures are logged and skipped.
+async fn load_targets(targets: Vec<Target>, cfg: &ImportConfig) -> Vec<LoadedImage> {
+    let handles: Vec<_> = targets
+        .into_iter()
+        .map(|t| {
+            let cfg = cfg.clone();
+            let name = describe(&t);
+            (name, gio::spawn_blocking(move || load_target(&t, &cfg)))
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (name, handle) in handles {
+        match handle.await {
+            Ok(Ok(img)) => out.push(img),
+            Ok(Err(e)) => tracing::warn!("could not load {name}: {e:#}"),
+            Err(_) => tracing::error!("loader panicked on {name}"),
+        }
+    }
+    out
+}
+
+/// Something that offers data in several formats: a drop or the clipboard.
+pub enum Provider {
+    Drop(gdk::Drop),
+    Clipboard(gdk::Clipboard),
+}
+
+impl Provider {
+    fn formats(&self) -> gdk::ContentFormats {
+        match self {
+            Provider::Drop(d) => d.formats(),
+            Provider::Clipboard(c) => c.formats(),
+        }
+    }
+
+    async fn read_bytes(&self, mime: &str, limit: usize) -> anyhow::Result<Vec<u8>> {
+        let (stream, _) = match self {
+            Provider::Drop(d) => d.read_future(&[mime], glib::Priority::DEFAULT).await?,
+            Provider::Clipboard(c) => c.read_future(&[mime], glib::Priority::DEFAULT).await?,
+        };
+        let mut out = Vec::new();
+        loop {
+            let chunk = stream
+                .read_bytes_future(64 * 1024, glib::Priority::DEFAULT)
+                .await?;
+            if chunk.is_empty() {
+                break;
+            }
+            out.extend_from_slice(&chunk);
+            if out.len() > limit {
+                bail!("{mime} payload larger than {limit} bytes");
             }
         }
-        if added > 0 {
+        Ok(out)
+    }
+
+    /// Read a file list. GTK converts `text/uri-list` and the Flatpak document
+    /// portal formats (`application/vnd.portal.*`) into host-accessible files.
+    async fn read_files(&self) -> anyhow::Result<Vec<gio::File>> {
+        let ty = gdk::FileList::static_type();
+        let value = match self {
+            Provider::Drop(d) => d.read_value_future(ty, glib::Priority::DEFAULT).await?,
+            Provider::Clipboard(c) => c.read_value_future(ty, glib::Priority::DEFAULT).await?,
+        };
+        let list = value
+            .get::<gdk::FileList>()
+            .context("value is not a file list")?;
+        Ok(list.files())
+    }
+}
+
+/// Raw payloads read from a provider.
+#[derive(Default)]
+pub struct Payloads {
+    files: Vec<gio::File>,
+    image: Option<(&'static str, Vec<u8>)>,
+    texts: Vec<(&'static str, String)>,
+}
+
+impl Payloads {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.image.is_none() && self.texts.is_empty()
+    }
+}
+
+/// Whether `formats` contains anything we could import from.
+pub fn supported(formats: &gdk::ContentFormats) -> bool {
+    let mimes = formats.mime_types();
+    let offered: Vec<&str> = mimes.iter().map(|m| m.as_str()).collect();
+    can_read_files(formats)
+        || payload::pick_image_mime(&offered).is_some()
+        || !payload::text_mimes_offered(&offered).is_empty()
+}
+
+fn can_read_files(formats: &gdk::ContentFormats) -> bool {
+    formats
+        .clone()
+        .union_deserialize_types()
+        .contains_type(gdk::FileList::static_type())
+}
+
+/// Read every format we might use. Errors on individual formats are logged and skipped.
+pub async fn gather(provider: &Provider) -> Payloads {
+    let formats = provider.formats();
+    let mimes = formats.mime_types();
+    let offered: Vec<&str> = mimes.iter().map(|m| m.as_str()).collect();
+    tracing::debug!(mime_types = ?offered, gtypes = ?formats.types(), "import source offers");
+
+    let mut p = Payloads::default();
+    if can_read_files(&formats) {
+        match provider.read_files().await {
+            Ok(files) => p.files = files,
+            Err(e) => tracing::debug!("reading file list failed: {e:#}"),
+        }
+    }
+    if let Some(mime) = payload::pick_image_mime(&offered) {
+        match provider
+            .read_bytes(mime, fetch::MAX_DOWNLOAD_BYTES as usize)
+            .await
+        {
+            Ok(bytes) => p.image = Some((mime, bytes)),
+            Err(e) => tracing::debug!("reading {mime} failed: {e:#}"),
+        }
+    }
+    for mime in payload::text_mimes_offered(&offered) {
+        match provider.read_bytes(mime, MAX_TEXT_BYTES).await {
+            Ok(bytes) => p.texts.push((mime, payload::decode_text(mime, &bytes))),
+            Err(e) => tracing::debug!("reading {mime} failed: {e:#}"),
+        }
+    }
+    tracing::debug!(
+        files = ?p.files.iter().map(|f| f.uri().to_string()).collect::<Vec<_>>(),
+        image = ?p.image.as_ref().map(|(m, b)| (*m, b.len())),
+        texts = ?p.texts,
+        "gathered payloads"
+    );
+    p
+}
+
+/// Turn payloads into images, trying strategies in order of speed and reliability.
+pub async fn resolve(p: Payloads, cfg: &ImportConfig) -> Vec<LoadedImage> {
+    // Split the file list: local files are instant, remote URIs need downloading.
+    let (local, remote): (Vec<Target>, Vec<Target>) = p
+        .files
+        .iter()
+        .filter_map(|f| payload::classify(&f.uri()))
+        .partition(|t| matches!(t, Target::FileUri(_)));
+
+    if !local.is_empty() {
+        let imgs = load_targets(local, cfg).await;
+        if !imgs.is_empty() {
+            tracing::info!("imported {} local file(s)", imgs.len());
+            return imgs;
+        }
+    }
+
+    if let Some((mime, bytes)) = p.image {
+        let cfg2 = cfg.clone();
+        match gio::spawn_blocking(move || decode_bytes(&bytes, &cfg2)).await {
+            Ok(Ok(img)) => {
+                tracing::info!("imported raw {mime} data");
+                return vec![img];
+            }
+            Ok(Err(e)) => tracing::debug!("raw {mime} did not decode: {e:#}"),
+            Err(_) => tracing::error!("decoder panicked on raw {mime}"),
+        }
+    }
+
+    if !remote.is_empty() {
+        let imgs = load_targets(remote, cfg).await;
+        if !imgs.is_empty() {
+            tracing::info!("imported {} remote file(s)", imgs.len());
+            return imgs;
+        }
+    }
+
+    for (mime, text) in &p.texts {
+        let targets: Vec<Target> = payload::extract_urls(mime, text)
+            .iter()
+            .filter_map(|u| payload::classify(u))
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        let imgs = load_targets(targets, cfg).await;
+        if !imgs.is_empty() {
+            tracing::info!("imported {} image(s) via {mime}", imgs.len());
+            return imgs;
+        }
+    }
+
+    tracing::warn!(
+        "nothing importable in this drop/paste (run with RUST_LOG=shaddowref=debug for details)"
+    );
+    Vec::new()
+}
+
+/// Paste from the clipboard, centered on the pointer (or the view center).
+pub fn paste(canvas: &CanvasWidget) {
+    let clipboard = canvas.clipboard();
+    let cfg = canvas.config().import;
+    let canvas = canvas.clone();
+    glib::spawn_future_local(async move {
+        let provider = Provider::Clipboard(clipboard);
+        let payloads = gather(&provider).await;
+        let imgs = resolve(payloads, &cfg).await;
+        let at = canvas.screen_to_world(canvas.zoom_anchor());
+        canvas.add_images_at(&imgs, at);
+    });
+}
+
+/// Show a file dialog and import the chosen images at the view center.
+pub fn open_dialog(canvas: &CanvasWidget) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Images"));
+    for mime in payload::IMAGE_MIMES {
+        filter.add_mime_type(mime);
+    }
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder()
+        .title("Import images")
+        .modal(true)
+        .filters(&filters)
+        .default_filter(&filter)
+        .build();
+    let window = canvas.root().and_downcast::<gtk::Window>();
+    let canvas = canvas.clone();
+    glib::spawn_future_local(async move {
+        let files = match dialog.open_multiple_future(window.as_ref()).await {
+            Ok(model) => model
+                .iter::<gio::File>()
+                .filter_map(Result::ok)
+                .map(|f| Target::FileUri(f.uri().to_string()))
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                tracing::debug!("file dialog closed: {e}");
+                return;
+            }
+        };
+        let imgs = load_targets(files, &canvas.config().import).await;
+        let at = canvas.screen_to_world(canvas.viewport() / 2.0);
+        canvas.add_images_at(&imgs, at);
+    });
+}
+
+/// Load files given on the command line, append them to the right of the board, then frame all.
+pub fn load_files(canvas: &CanvasWidget, files: Vec<gio::File>) {
+    let cfg = canvas.config().import;
+    let canvas = canvas.clone();
+    glib::spawn_future_local(async move {
+        let targets = files
+            .iter()
+            .map(|f| Target::FileUri(f.uri().to_string()))
+            .collect();
+        let imgs = load_targets(targets, &cfg).await;
+        for img in &imgs {
+            canvas.add_image(img);
+        }
+        if !imgs.is_empty() {
             canvas.frame_all();
         }
     });
