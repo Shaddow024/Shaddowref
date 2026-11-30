@@ -210,16 +210,20 @@ impl WidgetImpl for CanvasWidget {
                     .filter(|i| on_top && drag_ids.contains(&i.id)),
             );
         for item in draw_order {
-            let bounds = shown(item);
-            if !bounds.intersects(&visible) {
+            let shown_item = match preview {
+                Some(p) if drag_ids.contains(&item.id) => p.apply_to(item),
+                _ => item.clone(),
+            };
+            if !shown_item.bounds().intersects(&visible) {
                 continue;
             }
-            let rect = grect(&to_screen(bounds));
-            match textures.get(&item.asset) {
-                Some(tex) => snapshot.append_scaled_texture(tex, filter, &rect),
-                // Not decoded yet / missing: draw a neutral placeholder.
-                None => snapshot.append_color(&gdk::RGBA::new(0.3, 0.3, 0.3, 1.0), &rect),
-            }
+            super::render::draw_image(
+                snapshot,
+                &shown_item,
+                textures.get(&item.asset),
+                &camera,
+                filter,
+            );
         }
 
         // Selection: per-item outlines, then the group box with corner handles.

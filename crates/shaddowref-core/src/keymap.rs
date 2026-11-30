@@ -115,6 +115,16 @@ pub enum Action {
     OpenRecent,
     SaveBoard,
     SaveBoardAs,
+    RotateClockwise,
+    RotateCounterClockwise,
+    FlipHorizontal,
+    FlipVertical,
+    ToggleGrayscale,
+    CropImage,
+    ResetCrop,
+    Arrange,
+    ExportPng,
+    ToggleClickThrough,
 }
 
 impl Action {
@@ -142,6 +152,16 @@ impl Action {
         Action::OpenRecent,
         Action::SaveBoard,
         Action::SaveBoardAs,
+        Action::RotateClockwise,
+        Action::RotateCounterClockwise,
+        Action::FlipHorizontal,
+        Action::FlipVertical,
+        Action::ToggleGrayscale,
+        Action::CropImage,
+        Action::ResetCrop,
+        Action::Arrange,
+        Action::ExportPng,
+        Action::ToggleClickThrough,
     ];
 
     /// Short human-readable label, shown in the space menu.
@@ -170,6 +190,16 @@ impl Action {
             Action::OpenRecent => "Open recent…",
             Action::SaveBoard => "Save board",
             Action::SaveBoardAs => "Save board as…",
+            Action::RotateClockwise => "Rotate clockwise",
+            Action::RotateCounterClockwise => "Rotate counter-clockwise",
+            Action::FlipHorizontal => "Flip horizontally",
+            Action::FlipVertical => "Flip vertically",
+            Action::ToggleGrayscale => "Toggle grayscale",
+            Action::CropImage => "Crop image",
+            Action::ResetCrop => "Reset crop",
+            Action::Arrange => "Arrange images",
+            Action::ExportPng => "Export as PNG…",
+            Action::ToggleClickThrough => "Toggle click-through",
         }
     }
 
@@ -244,6 +274,11 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("shift+f", Action::FrameSelection),
     ("ctrl+s", Action::SaveBoard),
     ("ctrl+shift+s", Action::SaveBoardAs),
+    ("r", Action::RotateClockwise),
+    ("shift+r", Action::RotateCounterClockwise),
+    ("g", Action::ToggleGrayscale),
+    ("c", Action::CropImage),
+    ("shift+c", Action::ResetCrop),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
@@ -257,6 +292,11 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("shift+o", Action::OpenRecent),
     ("s", Action::SaveBoard),
     ("shift+s", Action::SaveBoardAs),
+    ("x", Action::FlipHorizontal),
+    ("y", Action::FlipVertical),
+    ("l", Action::Arrange),
+    ("e", Action::ExportPng),
+    ("t", Action::ToggleClickThrough),
 ];
 
 #[derive(Debug, Clone)]
@@ -579,6 +619,16 @@ mod tests {
             "open-recent",
             "save-board",
             "save-board-as",
+            "rotate-clockwise",
+            "rotate-counter-clockwise",
+            "flip-horizontal",
+            "flip-vertical",
+            "toggle-grayscale",
+            "crop-image",
+            "reset-crop",
+            "arrange",
+            "export-png",
+            "toggle-click-through",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -602,7 +652,9 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            vec!["a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s"]
+            vec![
+                "a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e", "t"
+            ]
         );
     }
 
@@ -622,6 +674,25 @@ mod tests {
         );
         // Ctrl+O stays coarse zoom-out (guarded generally by default_bindings_do_not_shadow_step_variants).
         assert_eq!(resolve("ctrl+o"), Some((Action::ZoomOut, Step::Coarse)));
+    }
+
+    #[test]
+    fn m7_bindings() {
+        let km = Keymap::default();
+        let leader = |k: &str| km.resolve_leader(&KeyCombo::parse(k).unwrap());
+        assert_eq!(resolve("r"), Some((Action::RotateClockwise, Step::Normal)));
+        assert_eq!(
+            resolve("shift+r"),
+            Some((Action::RotateCounterClockwise, Step::Normal))
+        );
+        assert_eq!(resolve("g"), Some((Action::ToggleGrayscale, Step::Normal)));
+        assert_eq!(resolve("c"), Some((Action::CropImage, Step::Normal)));
+        assert_eq!(resolve("shift+c"), Some((Action::ResetCrop, Step::Normal)));
+        assert_eq!(leader("x"), Some(Action::FlipHorizontal));
+        assert_eq!(leader("y"), Some(Action::FlipVertical));
+        assert_eq!(leader("l"), Some(Action::Arrange));
+        assert_eq!(leader("e"), Some(Action::ExportPng));
+        assert_eq!(leader("t"), Some(Action::ToggleClickThrough));
     }
 
     #[test]
@@ -671,10 +742,12 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            vec!["a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s"]
+            vec![
+                "a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e", "t"
+            ]
         );
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 10);
+        assert_eq!(km.leader_entries().len(), 15);
     }
 
     #[test]

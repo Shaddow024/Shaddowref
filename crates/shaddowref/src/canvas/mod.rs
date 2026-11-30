@@ -5,12 +5,14 @@ mod editing;
 mod imp;
 pub(crate) mod input;
 mod leader_menu;
+pub(crate) mod render;
 
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk4 as gtk;
 use shaddowref_core::config::Config;
+use shaddowref_core::edit;
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, Step};
 use shaddowref_core::leader::Leader;
@@ -180,6 +182,16 @@ impl CanvasWidget {
             Action::NewBoard => crate::document::spawn_new(self),
             Action::OpenBoard => crate::document::spawn_open(self),
             Action::OpenRecent => crate::document::spawn_open_recent(self),
+            Action::RotateClockwise => self.update_selected(|it| edit::rotated(it, true)),
+            Action::RotateCounterClockwise => self.update_selected(|it| edit::rotated(it, false)),
+            Action::FlipHorizontal => self.update_selected(|it| edit::flipped(it, true)),
+            Action::FlipVertical => self.update_selected(|it| edit::flipped(it, false)),
+            Action::ToggleGrayscale => self.toggle_grayscale(),
+            Action::CropImage => crate::features::crop::start(self),
+            Action::ResetCrop => crate::features::crop::reset(self),
+            Action::Arrange => crate::features::arrange::run(self),
+            Action::ExportPng => crate::features::export::run(self),
+            Action::ToggleClickThrough => crate::features::click_through::toggle(self),
             Action::SaveBoard => crate::document::spawn_save(self, false),
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
         }

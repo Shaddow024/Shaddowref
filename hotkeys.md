@@ -47,6 +47,11 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space shift+o` | Open a recent board (arrows/Enter or `1`–`9`, `Escape` closes) | `open-recent` |
 | `space s` | Save board (asks for a file the first time) | `save-board` |
 | `space shift+s` | Save board as… | `save-board-as` |
+| `space x` | Flip selection horizontally | `flip-horizontal` |
+| `space y` | Flip selection vertically | `flip-vertical` |
+| `space l` | Arrange images neatly (selection, or all) | `arrange` |
+| `space e` | Export the board as PNG | `export-png` |
+| `space t` | Toggle click-through (see below) | `toggle-click-through` |
 
 ## Selection & editing
 
@@ -62,6 +67,18 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `shift+f` | Frame selection (or all, if nothing is selected) | `frame-selection` |
 
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
+
+## Image adjustments
+
+| Keys | Action | Action id |
+|---|---|---|
+| `r` | Rotate selection 90° clockwise | `rotate-clockwise` |
+| `shift+r` | Rotate selection 90° counter-clockwise | `rotate-counter-clockwise` |
+| `g` | Toggle grayscale on the selection | `toggle-grayscale` |
+| `c` | Crop the selected image (drag the crop frame; `Enter` applies, `Escape` cancels) | `crop-image` |
+| `shift+c` | Reset the crop of the selection | `reset-crop` |
+
+Each adjustment is one undo step and is saved in the board file.
 
 ## Files
 

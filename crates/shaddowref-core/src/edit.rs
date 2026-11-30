@@ -65,6 +65,30 @@ pub fn scale_factor_for_drag(
     ((pointer - anchor).dot(diag) / len2).max(min_factor)
 }
 
+/// The item turned by a quarter (clockwise if `clockwise`), keeping its center in place.
+pub fn rotated(item: &ImageItem, clockwise: bool) -> ImageItem {
+    let center = item.bounds().center();
+    let mut it = item.clone();
+    let step = if clockwise { 1 } else { 3 };
+    it.look.quarter_turns = (it.look.quarter_turns + step) % 4;
+    it.position = center - it.display_size() / 2.0;
+    it
+}
+
+/// The item mirrored horizontally (`horizontal`) or vertically, as seen on screen.
+/// Accounts for rotation: a horizontal flip of a quarter-turned image flips its source vertically.
+pub fn flipped(item: &ImageItem, horizontal: bool) -> ImageItem {
+    let mut it = item.clone();
+    // Flips apply to the source before rotation; a quarter turn swaps the screen axes.
+    let source_horizontal = horizontal != (it.look.quarter_turns % 2 == 1);
+    if source_horizontal {
+        it.look.flip_h = !it.look.flip_h;
+    } else {
+        it.look.flip_v = !it.look.flip_v;
+    }
+    it
+}
+
 /// A not-yet-committed transform of the selection, shown while dragging.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Preview {
@@ -160,7 +184,44 @@ mod tests {
             position: Vec2::new(pos.0, pos.1),
             size: Vec2::new(100.0, 50.0),
             scale,
+            look: Default::default(),
         }
+    }
+
+    #[test]
+    fn rotate_keeps_center_and_cycles() {
+        let it = item(0, (10.0, 20.0), 1.0); // 100 x 50
+        let center = it.bounds().center();
+        let r = rotated(&it, true);
+        assert_eq!(r.look.quarter_turns, 1);
+        assert_eq!(r.bounds().size(), Vec2::new(50.0, 100.0));
+        assert!((r.bounds().center() - center).length() < 1e-9);
+        let back = rotated(&r, false);
+        assert_eq!(back.look.quarter_turns, 0);
+        assert!((back.position - it.position).length() < 1e-9);
+        let ccw = rotated(&it, false);
+        assert_eq!(ccw.look.quarter_turns, 3);
+        let mut four = it.clone();
+        for _ in 0..4 {
+            four = rotated(&four, true);
+        }
+        assert_eq!(four.look.quarter_turns, 0);
+    }
+
+    #[test]
+    fn flip_toggles_and_respects_rotation() {
+        let it = item(0, (0.0, 0.0), 1.0);
+        let h = flipped(&it, true);
+        assert!(h.look.flip_h && !h.look.flip_v);
+        assert_eq!(h.bounds(), it.bounds(), "flipping doesn't move the image");
+        assert!(!flipped(&h, true).look.flip_h, "flip twice = identity");
+        let mut turned = it.clone();
+        turned.look.quarter_turns = 1;
+        let th = flipped(&turned, true);
+        assert!(
+            th.look.flip_v && !th.look.flip_h,
+            "on-screen horizontal = source vertical when turned"
+        );
     }
 
     #[test]

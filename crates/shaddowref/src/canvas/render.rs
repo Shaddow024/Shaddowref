@@ -1,0 +1,69 @@
+//! Drawing a single board image with its look (crop, flip, rotation, grayscale).
+//! Shared by the canvas and PNG export.
+
+use gtk::{gdk, graphene, gsk, prelude::*};
+use gtk4 as gtk;
+use shaddowref_core::board::ImageItem;
+use shaddowref_core::camera::Camera;
+
+/// Rec. 709 luma as a GSK colour matrix (rows = input channel contributions to r, g, b, a).
+fn grayscale_matrix() -> graphene::Matrix {
+    graphene::Matrix::from_float([
+        0.2126, 0.2126, 0.2126, 0.0, //
+        0.7152, 0.7152, 0.7152, 0.0, //
+        0.0722, 0.0722, 0.0722, 0.0, //
+        0.0, 0.0, 0.0, 1.0,
+    ])
+}
+
+/// Draw `item` (in world space) through `camera`. `texture` = `None` draws a grey stand-in.
+pub fn draw_image(
+    snapshot: &gtk::Snapshot,
+    item: &ImageItem,
+    texture: Option<&gdk::Texture>,
+    camera: &Camera,
+    filter: gsk::ScalingFilter,
+) {
+    let zoom = camera.zoom();
+    let center = camera.world_to_screen(item.bounds().center());
+    let local = item.local_size() * zoom; // cropped, unrotated size on screen
+    let look = item.look;
+    let (lw, lh) = (local.x as f32, local.y as f32);
+
+    snapshot.save();
+    // Points in local space: move to the center, flip, rotate, then place on screen.
+    snapshot.translate(&graphene::Point::new(center.x as f32, center.y as f32));
+    snapshot.rotate(f32::from(look.quarter_turns) * 90.0);
+    snapshot.scale(
+        if look.flip_h { -1.0 } else { 1.0 },
+        if look.flip_v { -1.0 } else { 1.0 },
+    );
+    snapshot.translate(&graphene::Point::new(-lw / 2.0, -lh / 2.0));
+
+    if look.grayscale {
+        snapshot.push_color_matrix(&grayscale_matrix(), &graphene::Vec4::zero());
+    }
+    let visible = graphene::Rect::new(0.0, 0.0, lw, lh);
+    match texture {
+        Some(tex) => {
+            // Draw the whole texture so that the crop region lands exactly on `visible`.
+            let crop = look.crop_or_full();
+            let full_w = local.x / crop.width();
+            let full_h = local.y / crop.height();
+            let full = graphene::Rect::new(
+                (-crop.min.x * full_w) as f32,
+                (-crop.min.y * full_h) as f32,
+                full_w as f32,
+                full_h as f32,
+            );
+            snapshot.push_clip(&visible);
+            snapshot.append_scaled_texture(tex, filter, &full);
+            snapshot.pop();
+        }
+        None => snapshot.append_color(&gdk::RGBA::new(0.3, 0.3, 0.3, 1.0), &visible),
+    }
+    if look.grayscale {
+        snapshot.pop();
+    }
+    snapshot.restore();
+}

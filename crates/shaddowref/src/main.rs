@@ -1,6 +1,7 @@
 mod canvas;
 mod config;
 mod document;
+mod features;
 mod import;
 mod recent;
 mod ui_state;

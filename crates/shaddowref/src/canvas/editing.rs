@@ -104,6 +104,41 @@ impl CanvasWidget {
         self.set_selection(ids);
     }
 
+    /// Replace every selected item with `f(item)` as one undo step.
+    pub fn update_selected(&self, f: impl Fn(&ImageItem) -> ImageItem) {
+        let items: Vec<ImageItem> = {
+            let board = self.imp().board.borrow();
+            self.imp()
+                .selection
+                .borrow()
+                .iter()
+                .filter_map(|&id| board.item(id))
+                .map(&f)
+                .collect()
+        };
+        if !items.is_empty() {
+            self.apply_command(Command::Replace(items));
+        }
+    }
+
+    /// Grayscale on for the whole selection, or off if all selected images already are.
+    pub fn toggle_grayscale(&self) {
+        let all_gray = {
+            let board = self.imp().board.borrow();
+            self.imp()
+                .selection
+                .borrow()
+                .iter()
+                .filter_map(|&id| board.item(id))
+                .all(|i| i.look.grayscale)
+        };
+        self.update_selected(|it| {
+            let mut it = it.clone();
+            it.look.grayscale = !all_gray;
+            it
+        });
+    }
+
     pub fn delete_selection(&self) {
         let sel = self.selection();
         if !sel.is_empty() {
@@ -174,6 +209,7 @@ impl CanvasWidget {
                 position,
                 size: img.size(),
                 scale: 1.0,
+                look: Default::default(),
             }));
         }
         (Command::Batch(cmds), ids)

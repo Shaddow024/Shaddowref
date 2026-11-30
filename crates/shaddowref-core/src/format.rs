@@ -330,6 +330,7 @@ mod tests {
             position: Vec2::new(pos.0, pos.1),
             size: Vec2::new(640.0, 480.0),
             scale,
+            look: Default::default(),
         }
     }
 

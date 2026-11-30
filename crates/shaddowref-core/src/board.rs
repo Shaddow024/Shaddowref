@@ -35,17 +35,74 @@ impl fmt::Display for AssetId {
 pub struct ImageItem {
     pub id: ItemId,
     pub asset: AssetId,
-    /// Top-left corner in world coordinates.
+    /// Top-left corner of the displayed (cropped, rotated) image in world coordinates.
     pub position: Vec2,
     /// Native pixel size of the image.
     pub size: Vec2,
     pub scale: f64,
+    /// Rotation, flips, crop and colour. Absent in older files (= defaults).
+    #[serde(default)]
+    pub look: Look,
+}
+
+/// How an image is displayed, apart from position and scale.
+/// Order of operations: crop the source, flip it, then rotate around its center.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// Clockwise quarter turns, 0..=3.
+    pub quarter_turns: u8,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Visible part of the source image in normalized coordinates (0..1); `None` = all.
+    pub crop: Option<Rect>,
+    pub grayscale: bool,
+}
+
+impl Look {
+    /// Turns in range and the crop (if any) a non-empty rect inside the unit square.
+    pub fn is_valid(&self) -> bool {
+        self.quarter_turns < 4
+            && self.crop.is_none_or(|c| {
+                [c.min.x, c.min.y, c.max.x, c.max.y]
+                    .iter()
+                    .all(|v| v.is_finite())
+                    && c.min.x >= 0.0
+                    && c.min.y >= 0.0
+                    && c.max.x <= 1.0
+                    && c.max.y <= 1.0
+                    && c.width() > 0.0
+                    && c.height() > 0.0
+            })
+    }
+
+    /// The crop rect, or the full unit rect.
+    pub fn crop_or_full(&self) -> Rect {
+        self.crop
+            .unwrap_or(Rect::from_origin_size(Vec2::ZERO, Vec2::new(1.0, 1.0)))
+    }
 }
 
 impl ImageItem {
+    /// Size of the cropped image at its scale, before rotation (its "local" size).
+    pub fn local_size(&self) -> Vec2 {
+        let crop = self.look.crop_or_full().size();
+        Vec2::new(crop.x * self.size.x, crop.y * self.size.y) * self.scale
+    }
+
+    /// Size on the board: local size, with width/height swapped for odd quarter turns.
+    pub fn display_size(&self) -> Vec2 {
+        let s = self.local_size();
+        if self.look.quarter_turns % 2 == 1 {
+            Vec2::new(s.y, s.x)
+        } else {
+            s
+        }
+    }
+
     /// World-space bounding box.
     pub fn bounds(&self) -> Rect {
-        Rect::from_origin_size(self.position, self.size * self.scale)
+        Rect::from_origin_size(self.position, self.display_size())
     }
 }
 
@@ -72,6 +129,9 @@ pub enum Command {
     SetGeometry(Vec<Geometry>),
     /// The complete new z-order (bottom to top); must be a permutation of the current items.
     Reorder(Vec<ItemId>),
+    /// Replace items (matched by id) with new states, keeping z-order. For look changes
+    /// (rotate/flip/crop/grayscale) and anything else that edits items wholesale.
+    Replace(Vec<ImageItem>),
     /// Applied in order, atomically: if one fails, the earlier ones are rolled back.
     Batch(Vec<Command>),
 }
@@ -84,6 +144,8 @@ pub enum BoardError {
     UnknownId(ItemId),
     #[error("reorder is not a permutation of the current items")]
     InvalidOrder,
+    #[error("replace list contains item {0:?} twice")]
+    DuplicateInReplace(ItemId),
     #[error("item {0:?} has invalid geometry")]
     InvalidGeometry(ItemId),
 }
@@ -111,7 +173,8 @@ impl Board {
                 && it.position.y.is_finite()
                 && positive(it.size.x)
                 && positive(it.size.y)
-                && positive(it.scale);
+                && positive(it.scale)
+                && it.look.is_valid();
             if !valid {
                 return Err(BoardError::InvalidGeometry(it.id));
             }
@@ -238,6 +301,21 @@ impl Board {
                 let old = self.items.iter().map(|i| i.id).collect();
                 self.items = new_items;
                 Ok(Command::Reorder(old))
+            }
+            Command::Replace(items) => {
+                let mut seen = HashSet::new();
+                for it in &items {
+                    if !seen.insert(it.id) {
+                        return Err(BoardError::DuplicateInReplace(it.id));
+                    }
+                }
+                let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+                let indices = self.indices_of(&ids)?;
+                let mut old = Vec::with_capacity(items.len());
+                for (i, it) in indices.into_iter().zip(items) {
+                    old.push(std::mem::replace(&mut self.items[i], it));
+                }
+                Ok(Command::Replace(old))
             }
             Command::Batch(cmds) => {
                 let next_id = self.next_id;
@@ -386,6 +464,7 @@ mod tests {
             position: Vec2::new(pos.0, pos.1),
             size: Vec2::new(size.0, size.1),
             scale: 1.0,
+            look: Default::default(),
         }
     }
 
@@ -592,6 +671,85 @@ mod tests {
         ]));
         assert!(res.is_err());
         assert_eq!(b, before, "next_id must be restored too");
+    }
+
+    #[test]
+    fn local_and_display_size_with_crop_and_rotation() {
+        let mut b = Board::new();
+        let mut it = item(&mut b, (0.0, 0.0), (200.0, 100.0));
+        it.scale = 2.0;
+        assert_eq!(it.local_size(), Vec2::new(400.0, 200.0));
+        it.look.crop = Some(Rect::from_origin_size(
+            Vec2::new(0.5, 0.0),
+            Vec2::new(0.5, 0.5),
+        ));
+        assert_eq!(it.local_size(), Vec2::new(200.0, 100.0));
+        assert_eq!(it.display_size(), Vec2::new(200.0, 100.0));
+        it.look.quarter_turns = 1;
+        assert_eq!(it.display_size(), Vec2::new(100.0, 200.0));
+        assert_eq!(it.bounds().size(), Vec2::new(100.0, 200.0));
+        it.look.quarter_turns = 2;
+        assert_eq!(it.display_size(), Vec2::new(200.0, 100.0));
+    }
+
+    #[test]
+    fn replace_and_inverse() {
+        let mut b = three();
+        let mut new = b.item(ItemId(1)).unwrap().clone();
+        new.look.grayscale = true;
+        new.look.quarter_turns = 3;
+        new.position = Vec2::new(-5.0, -5.0);
+        b.apply(Command::Replace(vec![new.clone()])).unwrap();
+        assert_eq!(b.item(ItemId(1)), Some(&new));
+        assert_eq!(ids(&b), vec![0, 1, 2], "z-order kept");
+        assert_roundtrip(three(), Command::Replace(vec![new]));
+    }
+
+    #[test]
+    fn replace_rejects_unknown_and_duplicate_ids_without_change() {
+        let mut b = three();
+        let before = b.items().to_vec();
+        let mut ghost = before[0].clone();
+        ghost.id = ItemId(99);
+        assert_eq!(
+            b.apply(Command::Replace(vec![ghost])),
+            Err(BoardError::UnknownId(ItemId(99)))
+        );
+        let one = before[1].clone();
+        assert_eq!(
+            b.apply(Command::Replace(vec![one.clone(), one])),
+            Err(BoardError::DuplicateInReplace(ItemId(1)))
+        );
+        assert_eq!(b.items(), &before[..]);
+    }
+
+    #[test]
+    fn items_without_look_deserialize_with_defaults() {
+        let json = r#"{"id":3,"asset":"ab","position":{"x":1.0,"y":2.0},"size":{"x":3.0,"y":4.0},"scale":1.0}"#;
+        let it: ImageItem = serde_json::from_str(json).unwrap();
+        assert_eq!(it.look, Look::default());
+    }
+
+    #[test]
+    fn from_items_rejects_invalid_look() {
+        let mut b = Board::new();
+        let base = item(&mut b, (0.0, 0.0), (10.0, 10.0));
+        let unit = |x, y, w, h| Some(Rect::from_origin_size(Vec2::new(x, y), Vec2::new(w, h)));
+        for (turns, crop) in [
+            (4, None),
+            (0, unit(-0.1, 0.0, 0.5, 0.5)),
+            (0, unit(0.6, 0.0, 0.5, 0.5)),
+            (0, unit(0.0, 0.0, 0.0, 0.5)),
+        ] {
+            let mut it = base.clone();
+            it.look.quarter_turns = turns;
+            it.look.crop = crop;
+            assert_eq!(
+                Board::from_items(vec![it.clone()]),
+                Err(BoardError::InvalidGeometry(it.id)),
+                "{turns} {crop:?}"
+            );
+        }
     }
 
     // ---- queries ----
