@@ -53,6 +53,8 @@ pub struct CanvasWidget {
     /// Items a move/scale drag operates on, captured when the drag starts (so a selection
     /// change mid-drag, e.g. an import finishing, cannot retarget it).
     pub drag_ids: RefCell<Vec<ItemId>>,
+    /// Draw `drag_ids` above everything during the drag (they will be raised on release).
+    pub preview_on_top: Cell<bool>,
     /// Rubber-band rectangle in world coordinates while selecting.
     pub rubber: Cell<Option<Rect>>,
     pub camera: RefCell<Camera>,
@@ -174,7 +176,19 @@ impl WidgetImpl for CanvasWidget {
         };
 
         let board = self.board.borrow();
-        for item in board.items() {
+        // Draw order: normally z-order; while a raising drag is in progress, its items last.
+        let on_top = self.preview_on_top.get() && preview.is_some();
+        let draw_order = board
+            .items()
+            .iter()
+            .filter(|i| !on_top || !drag_ids.contains(&i.id))
+            .chain(
+                board
+                    .items()
+                    .iter()
+                    .filter(|i| on_top && drag_ids.contains(&i.id)),
+            );
+        for item in draw_order {
             let bounds = shown(item);
             if !bounds.intersects(&visible) {
                 continue;

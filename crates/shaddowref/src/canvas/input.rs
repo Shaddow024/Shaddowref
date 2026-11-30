@@ -12,7 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use shaddowref_core::board::ItemId;
-use shaddowref_core::edit::{Corner, Preview, corner_at, scale_factor_for_drag};
+use shaddowref_core::edit::{Corner, Preview, commit_drag, corner_at, scale_factor_for_drag};
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{KeyCombo, Modifiers, Step};
 use shaddowref_core::leader::Outcome;
@@ -77,10 +77,12 @@ pub enum Drag {
     #[default]
     None,
     Pan,
-    /// Moving the selection. `click_select`: item to select alone if released without moving.
+    /// Moving the selection. `on_click`: what to do if released without moving.
+    /// `raise`: bring the moved items to the front when committing (off with Shift).
     Move {
         moved: bool,
-        click_select: Option<ItemId>,
+        on_click: Option<Click>,
+        raise: bool,
     },
     /// Scaling the selection around `anchor` by dragging the handle that started at `corner`.
     Scale {
@@ -92,6 +94,15 @@ pub enum Drag {
         start: Vec2,
         base: Vec<ItemId>,
     },
+}
+
+/// What a press on an image does if it is released without moving.
+#[derive(Debug, Clone, Copy)]
+pub enum Click {
+    /// Narrow a multi-selection to this item.
+    SelectOnly(ItemId),
+    /// Remove this item from the selection (Shift-click).
+    Deselect(ItemId),
 }
 
 /// Pointer distance (pixels) before a press on an image counts as a move instead of a click.
@@ -133,26 +144,32 @@ impl CanvasWidget {
         let world = self.screen_to_world(p);
         let hit = self.imp().board.borrow().hit_test(world);
         match hit {
+            // Shift on a selected image: a click deselects it, a drag moves without raising.
+            Some(id) if shift && self.is_selected(id) => Drag::Move {
+                moved: false,
+                on_click: Some(Click::Deselect(id)),
+                raise: false,
+            },
+            // Shift on an unselected image: add it, and a drag moves without raising.
             Some(id) if shift => {
                 self.toggle_selected(id);
-                if self.is_selected(id) {
-                    Drag::Move {
-                        moved: false,
-                        click_select: None,
-                    }
-                } else {
-                    Drag::None
+                Drag::Move {
+                    moved: false,
+                    on_click: None,
+                    raise: false,
                 }
             }
             Some(id) if self.is_selected(id) => Drag::Move {
                 moved: false,
-                click_select: Some(id),
+                on_click: Some(Click::SelectOnly(id)),
+                raise: true,
             },
             Some(id) => {
                 self.set_selection(vec![id]);
                 Drag::Move {
                     moved: false,
-                    click_select: None,
+                    on_click: None,
+                    raise: true,
                 }
             }
             None => {
@@ -222,15 +239,19 @@ fn install_drag(canvas: &CanvasWidget) {
             }
             Drag::Move {
                 moved,
-                click_select,
+                on_click,
+                raise,
             } => {
                 if !moved && offset.length() < CLICK_SLOP {
                     return;
                 }
                 imp.drag.replace(Drag::Move {
                     moved: true,
-                    click_select,
+                    on_click,
+                    raise,
                 });
+                // Show the dragged images on top while moving if they'll be raised.
+                imp.preview_on_top.set(raise);
                 let zoom = imp.camera.borrow().zoom();
                 imp.preview.set(Some(Preview::Move(offset / zoom)));
                 c.queue_draw();
@@ -267,12 +288,17 @@ fn install_drag(canvas: &CanvasWidget) {
         match tool {
             Drag::Move {
                 moved: false,
-                click_select: Some(id),
-            } => c.set_selection(vec![id]),
+                on_click: Some(click),
+                ..
+            } => match click {
+                Click::SelectOnly(id) => c.set_selection(vec![id]),
+                Click::Deselect(id) => c.toggle_selected(id),
+            },
             Drag::Move { moved: true, .. } | Drag::Scale { .. } => {
+                let raise = matches!(tool, Drag::Move { raise: true, .. });
                 if let Some(preview) = imp.preview.take() {
                     let ids = imp.drag_ids.take();
-                    let cmd = preview.to_command(&imp.board.borrow(), &ids);
+                    let cmd = commit_drag(&imp.board.borrow(), &preview, &ids, raise);
                     if let Some(cmd) = cmd {
                         c.apply_command(cmd);
                     }
@@ -282,6 +308,7 @@ fn install_drag(canvas: &CanvasWidget) {
             Drag::Pan | Drag::None | Drag::Move { .. } => {}
         }
         imp.preview.set(None);
+        imp.preview_on_top.set(false);
         imp.drag_ids.replace(Vec::new());
         c.queue_draw();
         let cursor = if imp.leader.get().is_held() {
@@ -302,6 +329,7 @@ fn install_drag(canvas: &CanvasWidget) {
         let imp = c.imp();
         imp.drag.replace(Drag::None);
         imp.preview.set(None);
+        imp.preview_on_top.set(false);
         imp.rubber.set(None);
         imp.drag_ids.replace(Vec::new());
         c.queue_draw();

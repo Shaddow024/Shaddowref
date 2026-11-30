@@ -121,6 +121,27 @@ impl Preview {
     }
 }
 
+/// The command that commits a finished drag: the preview's command, plus (if `raise`)
+/// bringing `ids` to the front, combined into one undo step. `None` if nothing changes.
+pub fn commit_drag(
+    board: &Board,
+    preview: &Preview,
+    ids: &[ItemId],
+    raise: bool,
+) -> Option<Command> {
+    let change = preview.to_command(board, ids)?;
+    if !raise {
+        return Some(change);
+    }
+    let order = board.order_bring_to_front(ids);
+    let unchanged = order.iter().eq(board.items().iter().map(|i| &i.id));
+    if unchanged {
+        Some(change)
+    } else {
+        Some(Command::Batch(vec![change, Command::Reorder(order)]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +283,56 @@ mod tests {
                 position: Vec2::new(20.0, 20.0),
                 scale: 2.0
             }
+        );
+    }
+
+    fn two_items() -> Board {
+        let mut b = Board::new();
+        b.apply(Command::AddImage(item(0, (0.0, 0.0), 1.0)))
+            .unwrap();
+        b.apply(Command::AddImage(item(1, (200.0, 0.0), 1.0)))
+            .unwrap();
+        b
+    }
+
+    #[test]
+    fn commit_drag_raises_bottom_item_in_one_step() {
+        let b = two_items();
+        let mv = Preview::Move(Vec2::new(5.0, 0.0));
+        assert_eq!(
+            commit_drag(&b, &mv, &[ItemId(0)], true),
+            Some(Command::Batch(vec![
+                Command::Move {
+                    ids: vec![ItemId(0)],
+                    delta: Vec2::new(5.0, 0.0)
+                },
+                Command::Reorder(vec![ItemId(1), ItemId(0)]),
+            ]))
+        );
+    }
+
+    #[test]
+    fn commit_drag_without_raise_or_already_on_top_is_just_the_move() {
+        let b = two_items();
+        let mv = Preview::Move(Vec2::new(5.0, 0.0));
+        let plain = Some(Command::Move {
+            ids: vec![ItemId(0)],
+            delta: Vec2::new(5.0, 0.0),
+        });
+        assert_eq!(commit_drag(&b, &mv, &[ItemId(0)], false), plain);
+        let on_top = Some(Command::Move {
+            ids: vec![ItemId(1)],
+            delta: Vec2::new(5.0, 0.0),
+        });
+        assert_eq!(commit_drag(&b, &mv, &[ItemId(1)], true), on_top);
+    }
+
+    #[test]
+    fn commit_drag_no_op_move_changes_nothing_even_with_raise() {
+        let b = two_items();
+        assert_eq!(
+            commit_drag(&b, &Preview::Move(Vec2::ZERO), &[ItemId(0)], true),
+            None
         );
     }
 

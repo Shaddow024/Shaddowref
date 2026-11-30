@@ -221,12 +221,11 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("ctrl+y", Action::Redo),
     ("Delete", Action::DeleteSelection),
     ("BackSpace", Action::DeleteSelection),
-    ("d", Action::DeleteSelection),
     ("percent", Action::SelectAll),
     ("ctrl+a", Action::SelectAll),
     ("Escape", Action::ClearSelection),
-    ("bracketright", Action::BringToFront),
-    ("bracketleft", Action::SendToBack),
+    ("Page_Up", Action::BringToFront),
+    ("Page_Down", Action::SendToBack),
     ("shift+f", Action::FrameSelection),
 ];
 
@@ -235,6 +234,7 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("a", Action::ImportImages),
     ("p", Action::Paste),
     ("f", Action::FrameAll),
+    ("d", Action::DeleteSelection),
 ];
 
 #[derive(Debug, Clone)]
@@ -573,7 +573,30 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f"]);
+        assert_eq!(keys, vec!["a", "p", "f", "d"]);
+    }
+
+    #[test]
+    fn delete_is_leader_d_and_z_order_uses_page_keys() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.resolve_leader(&KeyCombo::parse("d").unwrap()),
+            Some(Action::DeleteSelection)
+        );
+        assert_eq!(resolve("d"), None, "plain d no longer deletes");
+        assert_eq!(
+            resolve("Delete"),
+            Some((Action::DeleteSelection, Step::Normal))
+        );
+        assert_eq!(
+            resolve("Page_Up"),
+            Some((Action::BringToFront, Step::Normal))
+        );
+        assert_eq!(
+            resolve("Page_Down"),
+            Some((Action::SendToBack, Step::Normal))
+        );
+        assert_eq!(resolve("bracketright"), None);
     }
 
     #[test]
@@ -598,9 +621,9 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f"]);
+        assert_eq!(keys, vec!["a", "p", "f", "d"]);
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 4);
+        assert_eq!(km.leader_entries().len(), 5);
     }
 
     #[test]
