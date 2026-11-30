@@ -98,6 +98,23 @@ impl Board {
         Self::default()
     }
 
+    /// Board with exactly these items in this z-order. Fails on duplicate ids.
+    /// `next_id` is one past the largest id (0 if empty).
+    pub fn from_items(items: Vec<ImageItem>) -> Result<Board, BoardError> {
+        let mut seen = HashSet::with_capacity(items.len());
+        for it in &items {
+            if !seen.insert(it.id) {
+                return Err(BoardError::DuplicateId(it.id));
+            }
+        }
+        let next_id = items
+            .iter()
+            .map(|i| i.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        Ok(Board { items, next_id })
+    }
+
     pub fn items(&self) -> &[ImageItem] {
         &self.items
     }
@@ -656,6 +673,38 @@ mod tests {
         b.apply(Command::AddImage(a)).unwrap();
         b.apply(Command::AddImage(c)).unwrap();
         assert_eq!(b.next_placement(20.0), Vec2::new(150.0, -40.0));
+    }
+
+    #[test]
+    fn from_items_keeps_order_and_sets_next_id() {
+        let mut scratch = Board::new();
+        let mut a = item(&mut scratch, (0.0, 0.0), (1.0, 1.0));
+        let mut c = item(&mut scratch, (5.0, 0.0), (1.0, 1.0));
+        a.id = ItemId(7);
+        c.id = ItemId(3);
+        let mut b = Board::from_items(vec![a.clone(), c.clone()]).unwrap();
+        assert_eq!(b.items(), &[a, c]);
+        assert_eq!(b.alloc_id(), ItemId(8));
+    }
+
+    #[test]
+    fn from_items_empty() {
+        let mut b = Board::from_items(Vec::new()).unwrap();
+        assert!(b.items().is_empty());
+        assert_eq!(b.alloc_id(), ItemId(0));
+        assert_eq!(Board::from_items(Vec::new()).unwrap(), Board::new());
+    }
+
+    #[test]
+    fn from_items_rejects_duplicate_ids() {
+        let mut scratch = Board::new();
+        let a = item(&mut scratch, (0.0, 0.0), (1.0, 1.0));
+        let mut c = item(&mut scratch, (5.0, 0.0), (1.0, 1.0));
+        c.id = a.id;
+        assert_eq!(
+            Board::from_items(vec![a.clone(), c]),
+            Err(BoardError::DuplicateId(a.id))
+        );
     }
 
     #[test]

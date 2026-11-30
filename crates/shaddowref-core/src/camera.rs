@@ -24,6 +24,17 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// Zoom is clamped to `MIN_ZOOM..=MAX_ZOOM`; a non-finite pan or zoom falls back to the default camera.
+    pub fn new(pan: Vec2, zoom: f64) -> Camera {
+        if !(pan.x.is_finite() && pan.y.is_finite() && zoom.is_finite()) {
+            return Camera::default();
+        }
+        Camera {
+            pan,
+            zoom: zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+        }
+    }
+
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
@@ -91,6 +102,37 @@ mod tests {
 
     fn cam(pan: Vec2, zoom: f64) -> Camera {
         Camera { pan, zoom }
+    }
+
+    #[test]
+    fn new_keeps_valid_values() {
+        let c = Camera::new(Vec2::new(-3.5, 12.25), 2.5);
+        assert_eq!((c.pan(), c.zoom()), (Vec2::new(-3.5, 12.25), 2.5));
+    }
+
+    #[test]
+    fn new_clamps_zoom() {
+        assert_eq!(Camera::new(Vec2::ZERO, 1e9).zoom(), MAX_ZOOM);
+        assert_eq!(Camera::new(Vec2::ZERO, 1e-9).zoom(), MIN_ZOOM);
+        assert_eq!(Camera::new(Vec2::ZERO, -4.0).zoom(), MIN_ZOOM);
+        assert_eq!(
+            Camera::new(Vec2::new(1.0, 2.0), 0.0).pan(),
+            Vec2::new(1.0, 2.0)
+        );
+    }
+
+    #[test]
+    fn new_with_non_finite_values_is_default() {
+        let bad = [
+            (Vec2::new(f64::NAN, 0.0), 1.0),
+            (Vec2::new(0.0, f64::INFINITY), 1.0),
+            (Vec2::new(1.0, 1.0), f64::NAN),
+            (Vec2::new(1.0, 1.0), f64::INFINITY),
+            (Vec2::new(1.0, 1.0), f64::NEG_INFINITY),
+        ];
+        for (pan, zoom) in bad {
+            assert_eq!(Camera::new(pan, zoom), Camera::default(), "{pan:?} {zoom}");
+        }
     }
 
     #[test]
