@@ -3,6 +3,8 @@
 pub mod board;
 pub mod camera;
 pub mod config;
+pub mod edit;
 pub mod geometry;
+pub mod history;
 pub mod keymap;
 pub mod leader;

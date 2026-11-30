@@ -33,6 +33,11 @@ pub struct LoadedImage {
 }
 
 impl LoadedImage {
+    /// Native pixel size.
+    pub fn size(&self) -> shaddowref_core::geometry::Vec2 {
+        shaddowref_core::geometry::Vec2::new(self.decoded.width as f64, self.decoded.height as f64)
+    }
+
     pub fn texture(&self) -> gdk::Texture {
         let d = &self.decoded;
         gdk::MemoryTexture::new(
@@ -338,9 +343,7 @@ pub fn load_files(canvas: &CanvasWidget, files: Vec<gio::File>) {
             .map(|f| Target::FileUri(f.uri().to_string()))
             .collect();
         let imgs = load_targets(targets, &cfg).await;
-        for img in &imgs {
-            canvas.add_image(img);
-        }
+        canvas.append_images(&imgs);
         if !imgs.is_empty() {
             canvas.frame_all();
         }

@@ -42,6 +42,21 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
 | `space f` | Frame all images | `frame-all` |
 
+## Selection & editing
+
+| Keys | Action | Action id |
+|---|---|---|
+| `u`, `ctrl+z` | Undo | `undo` |
+| `shift+u`, `ctrl+shift+z`, `ctrl+y` | Redo | `redo` |
+| `d`, `Delete`, `BackSpace` | Delete selected images | `delete-selection` |
+| `percent`, `ctrl+a` | Select all | `select-all` |
+| `Escape` | Clear selection | `clear-selection` |
+| `bracketright` | Bring selection to front (`]`) | `bring-to-front` |
+| `bracketleft` | Send selection to back (`[`) | `send-to-back` |
+| `shift+f` | Frame selection (or all, if nothing is selected) | `frame-selection` |
+
+Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
+
 ## Import
 
 | Keys | Action | Action id |
@@ -57,6 +72,11 @@ Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwi
 
 | Input | Action |
 |---|---|
+| Left-click image | Select it (click inside a multi-selection to select just that one) |
+| `Shift` + left-click | Toggle image in selection |
+| Left-drag on image | Move the selection |
+| Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
+| Left-drag a corner handle | Scale the selection around the opposite corner |
 | Mouse wheel | Zoom at cursor |
 | Middle-drag | Pan |
 | `Space` + left-drag | Pan (does not open the space menu) |

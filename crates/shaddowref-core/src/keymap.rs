@@ -102,6 +102,14 @@ pub enum Action {
     FrameAll,
     Paste,
     ImportImages,
+    Undo,
+    Redo,
+    DeleteSelection,
+    SelectAll,
+    ClearSelection,
+    BringToFront,
+    SendToBack,
+    FrameSelection,
 }
 
 impl Action {
@@ -116,6 +124,14 @@ impl Action {
         Action::FrameAll,
         Action::Paste,
         Action::ImportImages,
+        Action::Undo,
+        Action::Redo,
+        Action::DeleteSelection,
+        Action::SelectAll,
+        Action::ClearSelection,
+        Action::BringToFront,
+        Action::SendToBack,
+        Action::FrameSelection,
     ];
 
     /// Short human-readable label, shown in the space menu.
@@ -131,6 +147,14 @@ impl Action {
             Action::FrameAll => "Frame all",
             Action::Paste => "Paste",
             Action::ImportImages => "Add images…",
+            Action::Undo => "Undo",
+            Action::Redo => "Redo",
+            Action::DeleteSelection => "Delete selection",
+            Action::SelectAll => "Select all",
+            Action::ClearSelection => "Clear selection",
+            Action::BringToFront => "Bring to front",
+            Action::SendToBack => "Send to back",
+            Action::FrameSelection => "Frame selection",
         }
     }
 
@@ -190,6 +214,20 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("f", Action::FrameAll),
     ("Home", Action::FrameAll),
     ("ctrl+v", Action::Paste),
+    ("u", Action::Undo),
+    ("ctrl+z", Action::Undo),
+    ("shift+u", Action::Redo),
+    ("ctrl+shift+z", Action::Redo),
+    ("ctrl+y", Action::Redo),
+    ("Delete", Action::DeleteSelection),
+    ("BackSpace", Action::DeleteSelection),
+    ("d", Action::DeleteSelection),
+    ("percent", Action::SelectAll),
+    ("ctrl+a", Action::SelectAll),
+    ("Escape", Action::ClearSelection),
+    ("bracketright", Action::BringToFront),
+    ("bracketleft", Action::SendToBack),
+    ("shift+f", Action::FrameSelection),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
@@ -378,7 +416,7 @@ mod tests {
 
     #[test]
     fn step_modifiers_do_not_apply_to_non_scalable_actions() {
-        assert_eq!(resolve("shift+f"), None);
+        assert_eq!(resolve("shift+Home"), None);
         assert_eq!(resolve("ctrl+1"), None);
     }
 
@@ -439,7 +477,15 @@ mod tests {
         for a in [PanLeft, PanDown, PanUp, PanRight, ZoomIn, ZoomOut] {
             assert!(a.is_scalable(), "{a:?}");
         }
-        for a in [ZoomReset, FrameAll, Paste, ImportImages] {
+        for a in [
+            ZoomReset,
+            FrameAll,
+            Paste,
+            ImportImages,
+            Undo,
+            Redo,
+            DeleteSelection,
+        ] {
             assert!(!a.is_scalable(), "{a:?}");
         }
     }
@@ -498,7 +544,19 @@ mod tests {
             "frame-all",
             "paste",
             "import-images",
+            "undo",
+            "redo",
+            "delete-selection",
+            "select-all",
+            "clear-selection",
+            "bring-to-front",
+            "send-to-back",
+            "frame-selection",
         ];
+        for n in names {
+            let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
+            assert!(Action::ALL.contains(&a), "{n} missing from ALL");
+        }
         assert_eq!(Action::ALL.len(), names.len());
     }
 

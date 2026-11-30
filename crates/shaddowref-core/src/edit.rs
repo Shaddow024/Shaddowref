@@ -1,0 +1,295 @@
+//! Pure geometry for interactive editing: selection handles, scaling, and drag previews.
+
+use crate::board::{Board, Command, Geometry, ImageItem, ItemId};
+use crate::geometry::{Rect, Vec2};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ];
+
+    pub fn of(self, r: &Rect) -> Vec2 {
+        match self {
+            Corner::TopLeft => r.min,
+            Corner::TopRight => Vec2::new(r.max.x, r.min.y),
+            Corner::BottomLeft => Vec2::new(r.min.x, r.max.y),
+            Corner::BottomRight => r.max,
+        }
+    }
+
+    pub fn opposite(self) -> Corner {
+        match self {
+            Corner::TopLeft => Corner::BottomRight,
+            Corner::TopRight => Corner::BottomLeft,
+            Corner::BottomLeft => Corner::TopRight,
+            Corner::BottomRight => Corner::TopLeft,
+        }
+    }
+}
+
+/// Which corner handle of `r` (screen space) is within `radius` of `p`, if any.
+pub fn corner_at(r: &Rect, p: Vec2, radius: f64) -> Option<Corner> {
+    Corner::ALL
+        .into_iter()
+        .map(|c| (c, (c.of(r) - p).length()))
+        .filter(|(_, d)| *d <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(c, _)| c)
+}
+
+/// Uniform scale factor when dragging `corner` (initially at `corner_start`) to `pointer`
+/// while `anchor` stays fixed: the pointer's projection onto the anchor→corner diagonal.
+/// Never below `min_factor`.
+pub fn scale_factor_for_drag(
+    anchor: Vec2,
+    corner_start: Vec2,
+    pointer: Vec2,
+    min_factor: f64,
+) -> f64 {
+    let diag = corner_start - anchor;
+    let len2 = diag.dot(diag);
+    if len2 < 1e-12 {
+        return 1.0;
+    }
+    ((pointer - anchor).dot(diag) / len2).max(min_factor)
+}
+
+/// A not-yet-committed transform of the selection, shown while dragging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Preview {
+    Move(Vec2),
+    Scale { anchor: Vec2, factor: f64 },
+}
+
+impl Preview {
+    /// The item as it would look with this preview applied.
+    pub fn apply_to(&self, item: &ImageItem) -> ImageItem {
+        let mut it = item.clone();
+        match *self {
+            Preview::Move(delta) => it.position += delta,
+            Preview::Scale { anchor, factor } => {
+                it.position = anchor + (it.position - anchor) * factor;
+                it.scale *= factor;
+            }
+        }
+        it
+    }
+
+    /// The command that commits this preview for `ids`. `None` if it would change nothing.
+    pub fn to_command(&self, board: &Board, ids: &[ItemId]) -> Option<Command> {
+        if ids.is_empty() {
+            return None;
+        }
+        match *self {
+            Preview::Move(delta) if delta == Vec2::ZERO => None,
+            Preview::Move(delta) => {
+                let ids: Vec<ItemId> = ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| board.item(id).is_some())
+                    .collect();
+                (!ids.is_empty()).then_some(Command::Move { ids, delta })
+            }
+            Preview::Scale { factor: 1.0, .. } => None,
+            Preview::Scale { .. } => {
+                let geoms: Vec<Geometry> = ids
+                    .iter()
+                    .filter_map(|&id| board.item(id))
+                    .map(|it| {
+                        let p = self.apply_to(it);
+                        Geometry {
+                            id: p.id,
+                            position: p.position,
+                            scale: p.scale,
+                        }
+                    })
+                    .collect();
+                (!geoms.is_empty()).then_some(Command::SetGeometry(geoms))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::AssetId;
+
+    const EPS: f64 = 1e-9;
+
+    fn rect() -> Rect {
+        Rect::from_origin_size(Vec2::new(10.0, 20.0), Vec2::new(100.0, 50.0))
+    }
+
+    fn item(id: u64, pos: (f64, f64), scale: f64) -> ImageItem {
+        ImageItem {
+            id: ItemId(id),
+            asset: AssetId::from_bytes(b"x"),
+            position: Vec2::new(pos.0, pos.1),
+            size: Vec2::new(100.0, 50.0),
+            scale,
+        }
+    }
+
+    #[test]
+    fn corners_and_opposites() {
+        let r = rect();
+        assert_eq!(Corner::TopLeft.of(&r), Vec2::new(10.0, 20.0));
+        assert_eq!(Corner::TopRight.of(&r), Vec2::new(110.0, 20.0));
+        assert_eq!(Corner::BottomLeft.of(&r), Vec2::new(10.0, 70.0));
+        assert_eq!(Corner::BottomRight.of(&r), Vec2::new(110.0, 70.0));
+        for c in Corner::ALL {
+            assert_eq!(c.opposite().opposite(), c);
+            assert_ne!(c.opposite(), c);
+        }
+        assert_eq!(Corner::TopLeft.opposite(), Corner::BottomRight);
+        assert_eq!(Corner::TopRight.opposite(), Corner::BottomLeft);
+    }
+
+    #[test]
+    fn corner_at_detects_nearby_handles_only() {
+        let r = rect();
+        assert_eq!(
+            corner_at(&r, Vec2::new(112.0, 72.0), 5.0),
+            Some(Corner::BottomRight)
+        );
+        assert_eq!(
+            corner_at(&r, Vec2::new(8.0, 18.0), 5.0),
+            Some(Corner::TopLeft)
+        );
+        assert_eq!(corner_at(&r, Vec2::new(60.0, 45.0), 5.0), None);
+        assert_eq!(corner_at(&r, Vec2::new(120.0, 72.0), 5.0), None);
+    }
+
+    #[test]
+    fn corner_at_prefers_closest_on_tiny_rects() {
+        let r = Rect::from_origin_size(Vec2::ZERO, Vec2::new(4.0, 4.0));
+        assert_eq!(
+            corner_at(&r, Vec2::new(3.5, 3.5), 10.0),
+            Some(Corner::BottomRight)
+        );
+    }
+
+    #[test]
+    fn scale_factor_projection() {
+        let a = Vec2::new(0.0, 0.0);
+        let c = Vec2::new(100.0, 50.0);
+        assert!((scale_factor_for_drag(a, c, Vec2::new(200.0, 100.0), 0.01) - 2.0).abs() < EPS);
+        assert!((scale_factor_for_drag(a, c, Vec2::new(50.0, 25.0), 0.01) - 0.5).abs() < EPS);
+        // Off-diagonal pointer projects onto the diagonal.
+        let f = scale_factor_for_drag(a, c, Vec2::new(100.0, 0.0), 0.01);
+        assert!((f - 0.8).abs() < EPS, "{f}");
+    }
+
+    #[test]
+    fn scale_factor_clamps_and_survives_degenerate_input() {
+        let a = Vec2::new(0.0, 0.0);
+        let c = Vec2::new(100.0, 50.0);
+        assert_eq!(
+            scale_factor_for_drag(a, c, Vec2::new(-50.0, -50.0), 0.05),
+            0.05
+        );
+        assert_eq!(
+            scale_factor_for_drag(a, a, Vec2::new(10.0, 10.0), 0.05),
+            1.0
+        );
+    }
+
+    #[test]
+    fn preview_move() {
+        let it = item(0, (10.0, 10.0), 1.0);
+        let moved = Preview::Move(Vec2::new(5.0, -5.0)).apply_to(&it);
+        assert_eq!(moved.position, Vec2::new(15.0, 5.0));
+        assert_eq!(moved.scale, 1.0);
+    }
+
+    #[test]
+    fn preview_scale_about_anchor() {
+        let it = item(0, (10.0, 10.0), 1.0);
+        let p = Preview::Scale {
+            anchor: Vec2::new(0.0, 0.0),
+            factor: 2.0,
+        };
+        let s = p.apply_to(&it);
+        assert_eq!(s.position, Vec2::new(20.0, 20.0));
+        assert_eq!(s.scale, 2.0);
+        // An item at the anchor keeps its corner there.
+        let at_anchor = item(1, (0.0, 0.0), 0.5);
+        assert_eq!(p.apply_to(&at_anchor).position, Vec2::ZERO);
+    }
+
+    #[test]
+    fn preview_commits_to_matching_command() {
+        let mut b = Board::new();
+        b.apply(Command::AddImage(item(0, (10.0, 10.0), 1.0)))
+            .unwrap();
+        b.apply(Command::AddImage(item(1, (200.0, 10.0), 1.0)))
+            .unwrap();
+        let ids = [ItemId(0), ItemId(1)];
+
+        let mv = Preview::Move(Vec2::new(3.0, 4.0));
+        assert_eq!(
+            mv.to_command(&b, &ids),
+            Some(Command::Move {
+                ids: ids.to_vec(),
+                delta: Vec2::new(3.0, 4.0)
+            })
+        );
+
+        let sc = Preview::Scale {
+            anchor: Vec2::ZERO,
+            factor: 2.0,
+        };
+        let Some(Command::SetGeometry(gs)) = sc.to_command(&b, &ids) else {
+            panic!("expected SetGeometry");
+        };
+        assert_eq!(gs.len(), 2);
+        assert_eq!(
+            gs[0],
+            Geometry {
+                id: ItemId(0),
+                position: Vec2::new(20.0, 20.0),
+                scale: 2.0
+            }
+        );
+    }
+
+    #[test]
+    fn no_op_previews_produce_no_command() {
+        let mut b = Board::new();
+        b.apply(Command::AddImage(item(0, (0.0, 0.0), 1.0)))
+            .unwrap();
+        let ids = [ItemId(0)];
+        assert_eq!(Preview::Move(Vec2::ZERO).to_command(&b, &ids), None);
+        assert_eq!(
+            Preview::Scale {
+                anchor: Vec2::ZERO,
+                factor: 1.0
+            }
+            .to_command(&b, &ids),
+            None
+        );
+        assert_eq!(Preview::Move(Vec2::new(1.0, 0.0)).to_command(&b, &[]), None);
+        // Ids that no longer exist (deleted mid-drag) yield no command, not an empty one.
+        let gone = [ItemId(42)];
+        assert_eq!(
+            Preview::Scale {
+                anchor: Vec2::ZERO,
+                factor: 2.0
+            }
+            .to_command(&b, &gone),
+            None
+        );
+    }
+}

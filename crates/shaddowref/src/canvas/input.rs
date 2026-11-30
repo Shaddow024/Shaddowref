@@ -2,6 +2,7 @@
 //!
 //! - Mouse wheel: zoom at cursor
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
+//! - Left: select / move / scale (corner handles) / rubber band; see `Drag`
 //! - Middle-drag, or Space + left-drag: pan
 //! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
@@ -10,7 +11,9 @@ use super::CanvasWidget;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::geometry::Vec2;
+use shaddowref_core::board::ItemId;
+use shaddowref_core::edit::{Corner, Preview, corner_at, scale_factor_for_drag};
+use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{KeyCombo, Modifiers, Step};
 use shaddowref_core::leader::Outcome;
 
@@ -20,7 +23,7 @@ const SMOOTH_ZOOM_PER_PX: f64 = 0.01;
 pub fn install(canvas: &CanvasWidget) {
     install_motion(canvas);
     install_scroll(canvas);
-    install_pan_drag(canvas);
+    install_drag(canvas);
     install_pinch(canvas);
     install_keys(canvas);
 }
@@ -31,6 +34,7 @@ fn install_motion(canvas: &CanvasWidget) {
     motion.connect_motion(move |_, x, y| {
         if let Some(c) = w.upgrade() {
             c.imp().pointer.set(Some(Vec2::new(x, y)));
+            c.update_hover_cursor(Vec2::new(x, y));
         }
     });
     let w = canvas.downgrade();
@@ -67,50 +71,242 @@ fn install_scroll(canvas: &CanvasWidget) {
     canvas.add_controller(scroll);
 }
 
-fn install_pan_drag(canvas: &CanvasWidget) {
+/// What the current pointer drag is doing.
+#[derive(Debug, Clone, Default)]
+pub enum Drag {
+    #[default]
+    None,
+    Pan,
+    /// Moving the selection. `click_select`: item to select alone if released without moving.
+    Move {
+        moved: bool,
+        click_select: Option<ItemId>,
+    },
+    /// Scaling the selection around `anchor` by dragging the handle that started at `corner`.
+    Scale {
+        anchor: Vec2,
+        corner: Vec2,
+    },
+    /// Rubber-band selection from world point `start`; `base` is kept (Shift).
+    Rubber {
+        start: Vec2,
+        base: Vec<ItemId>,
+    },
+}
+
+/// Pointer distance (pixels) before a press on an image counts as a move instead of a click.
+const CLICK_SLOP: f64 = 3.0;
+/// Hit radius around selection corner handles (pixels).
+const HANDLE_HIT_RADIUS: f64 = 10.0;
+/// Smallest scale factor a single handle drag may apply.
+const MIN_DRAG_SCALE: f64 = 0.02;
+
+impl CanvasWidget {
+    /// The selection corner handle under screen point `p`, if any.
+    fn handle_at(&self, p: Vec2) -> Option<Corner> {
+        let r = self.world_rect_to_screen(&self.selection_world_rect()?);
+        corner_at(&r, p, HANDLE_HIT_RADIUS)
+    }
+
+    /// Resize cursor over handles, default elsewhere. Only while idle.
+    fn update_hover_cursor(&self, p: Vec2) {
+        if !matches!(*self.imp().drag.borrow(), Drag::None) || self.imp().leader.get().is_held() {
+            return;
+        }
+        let cursor = self.handle_at(p).map(|c| match c {
+            Corner::TopLeft | Corner::BottomRight => "nwse-resize",
+            Corner::TopRight | Corner::BottomLeft => "nesw-resize",
+        });
+        self.set_cursor_from_name(cursor);
+    }
+
+    /// Decide what a primary-button press at screen point `p` starts.
+    fn begin_primary(&self, p: Vec2, shift: bool) -> Drag {
+        if let Some(corner) = self.handle_at(p)
+            && let Some(sel) = self.selection_world_rect()
+        {
+            return Drag::Scale {
+                anchor: corner.opposite().of(&sel),
+                corner: corner.of(&sel),
+            };
+        }
+        let world = self.screen_to_world(p);
+        let hit = self.imp().board.borrow().hit_test(world);
+        match hit {
+            Some(id) if shift => {
+                self.toggle_selected(id);
+                if self.is_selected(id) {
+                    Drag::Move {
+                        moved: false,
+                        click_select: None,
+                    }
+                } else {
+                    Drag::None
+                }
+            }
+            Some(id) if self.is_selected(id) => Drag::Move {
+                moved: false,
+                click_select: Some(id),
+            },
+            Some(id) => {
+                self.set_selection(vec![id]);
+                Drag::Move {
+                    moved: false,
+                    click_select: None,
+                }
+            }
+            None => {
+                let base = if shift { self.selection() } else { Vec::new() };
+                self.set_selection(base.clone());
+                Drag::Rubber { start: world, base }
+            }
+        }
+    }
+}
+
+fn install_drag(canvas: &CanvasWidget) {
     let drag = gtk::GestureDrag::new();
-    drag.set_button(0); // any button; filtered in drag-begin
+    drag.set_button(0); // any button; dispatched in drag-begin
 
     let w = canvas.downgrade();
-    drag.connect_drag_begin(move |g, _, _| {
+    drag.connect_drag_begin(move |g, x, y| {
         let Some(c) = w.upgrade() else { return };
         let mut leader = c.imp().leader.get();
-        let is_pan = match g.current_button() {
-            gdk::BUTTON_MIDDLE => true,
-            gdk::BUTTON_PRIMARY => leader.is_held(),
-            _ => false,
-        };
+        let space_held = leader.is_held();
         // Any click closes the space menu; Space+drag must not open it on release.
         leader.pointer_used();
         c.set_leader(leader);
-        if !is_pan {
+
+        let shift = g
+            .current_event_state()
+            .contains(gdk::ModifierType::SHIFT_MASK);
+        let tool = match g.current_button() {
+            gdk::BUTTON_MIDDLE => Drag::Pan,
+            gdk::BUTTON_PRIMARY if space_held => Drag::Pan,
+            gdk::BUTTON_PRIMARY => c.begin_primary(Vec2::new(x, y), shift),
+            _ => Drag::None,
+        };
+        if matches!(tool, Drag::None) {
             g.set_state(gtk::EventSequenceState::Denied);
             return;
         }
         g.set_state(gtk::EventSequenceState::Claimed);
-        c.imp().drag_applied.set(Vec2::ZERO);
-        c.set_cursor_from_name(Some("grabbing"));
+        match tool {
+            Drag::Pan => {
+                c.imp().drag_applied.set(Vec2::ZERO);
+                c.set_cursor_from_name(Some("grabbing"));
+            }
+            Drag::Move { .. } | Drag::Scale { .. } => {
+                c.imp().drag_ids.replace(c.selection());
+            }
+            _ => {}
+        }
+        c.imp().drag.replace(tool);
     });
 
     let w = canvas.downgrade();
-    drag.connect_drag_update(move |_, ox, oy| {
+    drag.connect_drag_update(move |g, ox, oy| {
         let Some(c) = w.upgrade() else { return };
+        let imp = c.imp();
         let offset = Vec2::new(ox, oy);
-        let delta = offset - c.imp().drag_applied.replace(offset);
-        c.pan_by(delta);
-    });
-
-    let w = canvas.downgrade();
-    drag.connect_drag_end(move |_, _, _| {
-        if let Some(c) = w.upgrade() {
-            let cursor = if c.imp().leader.get().is_held() {
-                Some("grab")
-            } else {
-                None
-            };
-            c.set_cursor_from_name(cursor);
+        let start = g
+            .start_point()
+            .map(|(x, y)| Vec2::new(x, y))
+            .unwrap_or_default();
+        let tool = imp.drag.borrow().clone();
+        match tool {
+            Drag::None => {}
+            Drag::Pan => {
+                let delta = offset - imp.drag_applied.replace(offset);
+                c.pan_by(delta);
+            }
+            Drag::Move {
+                moved,
+                click_select,
+            } => {
+                if !moved && offset.length() < CLICK_SLOP {
+                    return;
+                }
+                imp.drag.replace(Drag::Move {
+                    moved: true,
+                    click_select,
+                });
+                let zoom = imp.camera.borrow().zoom();
+                imp.preview.set(Some(Preview::Move(offset / zoom)));
+                c.queue_draw();
+            }
+            Drag::Scale { anchor, corner } => {
+                let pointer = c.screen_to_world(start + offset);
+                let factor = scale_factor_for_drag(anchor, corner, pointer, MIN_DRAG_SCALE);
+                imp.preview.set(Some(Preview::Scale { anchor, factor }));
+                c.queue_draw();
+            }
+            Drag::Rubber {
+                start: world_start,
+                base,
+            } => {
+                let world_now = c.screen_to_world(start + offset);
+                let rect = Rect::from_origin_size(world_start, world_now - world_start);
+                imp.rubber.set(Some(rect));
+                let mut sel = base;
+                for id in imp.board.borrow().ids_in_rect(&rect) {
+                    if !sel.contains(&id) {
+                        sel.push(id);
+                    }
+                }
+                c.set_selection(sel);
+            }
         }
     });
+
+    let w = canvas.downgrade();
+    drag.connect_drag_end(move |g, ox, oy| {
+        let Some(c) = w.upgrade() else { return };
+        let imp = c.imp();
+        let tool = imp.drag.replace(Drag::None);
+        match tool {
+            Drag::Move {
+                moved: false,
+                click_select: Some(id),
+            } => c.set_selection(vec![id]),
+            Drag::Move { moved: true, .. } | Drag::Scale { .. } => {
+                if let Some(preview) = imp.preview.take() {
+                    let ids = imp.drag_ids.take();
+                    let cmd = preview.to_command(&imp.board.borrow(), &ids);
+                    if let Some(cmd) = cmd {
+                        c.apply_command(cmd);
+                    }
+                }
+            }
+            Drag::Rubber { .. } => imp.rubber.set(None),
+            Drag::Pan | Drag::None | Drag::Move { .. } => {}
+        }
+        imp.preview.set(None);
+        imp.drag_ids.replace(Vec::new());
+        c.queue_draw();
+        let cursor = if imp.leader.get().is_held() {
+            Some("grab")
+        } else {
+            None
+        };
+        c.set_cursor_from_name(cursor);
+        if let Some((x, y)) = g.start_point() {
+            c.update_hover_cursor(Vec2::new(x + ox, y + oy));
+        }
+    });
+    // A cancelled gesture (grab broken, sequence claimed by another gesture) discards the
+    // preview instead of committing it. `drag-end` still follows and then finds nothing to do.
+    let w = canvas.downgrade();
+    drag.connect_cancel(move |_, _| {
+        let Some(c) = w.upgrade() else { return };
+        let imp = c.imp();
+        imp.drag.replace(Drag::None);
+        imp.preview.set(None);
+        imp.rubber.set(None);
+        imp.drag_ids.replace(Vec::new());
+        c.queue_draw();
+    });
+
     canvas.add_controller(drag);
 }
 

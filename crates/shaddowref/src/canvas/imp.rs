@@ -1,10 +1,13 @@
+use super::input::Drag;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::board::{AssetId, Board};
+use shaddowref_core::board::{AssetId, Board, ImageItem, ItemId};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::{Color, Config};
+use shaddowref_core::edit::{Corner, Preview};
 use shaddowref_core::geometry::{Rect, Vec2};
+use shaddowref_core::history::History;
 use shaddowref_core::keymap::Keymap;
 use shaddowref_core::leader::Leader;
 use std::cell::{Cell, RefCell};
@@ -12,10 +15,46 @@ use std::collections::HashMap;
 
 /// Width of the highlight border shown while a drag hovers (pixels).
 const DROP_BORDER_WIDTH: f32 = 3.0;
+/// Side length of selection corner handles (pixels).
+pub const HANDLE_SIZE: f64 = 9.0;
+const ACCENT: (f32, f32, f32) = (0.35, 0.6, 1.0);
+
+fn accent(alpha: f32) -> gdk::RGBA {
+    gdk::RGBA::new(ACCENT.0, ACCENT.1, ACCENT.2, alpha)
+}
+
+fn grect(r: &Rect) -> graphene::Rect {
+    graphene::Rect::new(
+        r.min.x as f32,
+        r.min.y as f32,
+        r.width() as f32,
+        r.height() as f32,
+    )
+}
+
+fn outline(snapshot: &gtk::Snapshot, r: &Rect, width: f32, color: gdk::RGBA) {
+    snapshot.append_border(
+        &gsk::RoundedRect::from_rect(grect(r), 0.0),
+        &[width; 4],
+        &[color; 4],
+    );
+}
 
 #[derive(Default)]
 pub struct CanvasWidget {
     pub board: RefCell<Board>,
+    pub history: RefCell<History>,
+    /// Selected items, in selection order.
+    pub selection: RefCell<Vec<ItemId>>,
+    /// Current primary-button drag (tool state).
+    pub drag: RefCell<Drag>,
+    /// Uncommitted transform shown while dragging, applied to `drag_ids`.
+    pub preview: Cell<Option<Preview>>,
+    /// Items a move/scale drag operates on, captured when the drag starts (so a selection
+    /// change mid-drag, e.g. an import finishing, cannot retarget it).
+    pub drag_ids: RefCell<Vec<ItemId>>,
+    /// Rubber-band rectangle in world coordinates while selecting.
+    pub rubber: Cell<Option<Rect>>,
     pub camera: RefCell<Camera>,
     pub textures: RefCell<HashMap<AssetId, gdk::Texture>>,
     pub config: RefCell<Config>,
@@ -120,19 +159,63 @@ impl WidgetImpl for CanvasWidget {
         let visible = camera.visible_world_rect(viewport);
         let textures = self.textures.borrow();
 
-        for item in self.board.borrow().items() {
-            let bounds = item.bounds();
+        let selection = self.selection.borrow();
+        let preview = self.preview.get();
+        let drag_ids = self.drag_ids.borrow();
+        // How an item is shown right now: with the drag preview if the drag targets it.
+        let shown = |item: &ImageItem| -> Rect {
+            match preview {
+                Some(p) if drag_ids.contains(&item.id) => p.apply_to(item).bounds(),
+                _ => item.bounds(),
+            }
+        };
+        let to_screen = |r: Rect| -> Rect {
+            Rect::from_origin_size(camera.world_to_screen(r.min), r.size() * camera.zoom())
+        };
+
+        let board = self.board.borrow();
+        for item in board.items() {
+            let bounds = shown(item);
             if !bounds.intersects(&visible) {
                 continue;
             }
-            let tl = camera.world_to_screen(bounds.min);
-            let size: Vec2 = camera.world_to_screen(bounds.max) - tl;
-            let rect = graphene::Rect::new(tl.x as f32, tl.y as f32, size.x as f32, size.y as f32);
+            let rect = grect(&to_screen(bounds));
             match textures.get(&item.asset) {
                 Some(tex) => snapshot.append_scaled_texture(tex, filter, &rect),
                 // Not decoded yet / missing: draw a neutral placeholder.
                 None => snapshot.append_color(&gdk::RGBA::new(0.3, 0.3, 0.3, 1.0), &rect),
             }
+        }
+
+        // Selection: per-item outlines, then the group box with corner handles.
+        let selected: Vec<Rect> = board
+            .items()
+            .iter()
+            .filter(|i| selection.contains(&i.id))
+            .map(|i| to_screen(shown(i)))
+            .collect();
+        for r in &selected {
+            outline(snapshot, r, 1.5, accent(1.0));
+        }
+        if let Some(group) = selected.iter().copied().reduce(|a, b| a.union(&b))
+            && self.rubber.get().is_none()
+        {
+            if selected.len() > 1 {
+                outline(snapshot, &group, 1.0, accent(0.6));
+            }
+            for c in Corner::ALL {
+                let center = c.of(&group);
+                let h = Vec2::new(HANDLE_SIZE, HANDLE_SIZE);
+                let r = Rect::from_origin_size(center - h / 2.0, h);
+                snapshot.append_color(&gdk::RGBA::WHITE, &grect(&r));
+                outline(snapshot, &r, 1.0, accent(1.0));
+            }
+        }
+
+        if let Some(r) = self.rubber.get() {
+            let r = to_screen(r);
+            snapshot.append_color(&accent(0.12), &grect(&r));
+            outline(snapshot, &r, 1.0, accent(0.9));
         }
 
         let placeholder_fill = gdk::RGBA::new(0.35, 0.35, 0.35, 0.85);
@@ -150,11 +233,10 @@ impl WidgetImpl for CanvasWidget {
 
         if self.drop_hover.get() {
             let bounds = graphene::Rect::new(0.0, 0.0, viewport.x as f32, viewport.y as f32);
-            let accent = gdk::RGBA::new(0.35, 0.6, 1.0, 0.8);
             snapshot.append_border(
                 &gsk::RoundedRect::from_rect(bounds, 0.0),
                 &[DROP_BORDER_WIDTH; 4],
-                &[accent; 4],
+                &[accent(0.8); 4],
             );
         }
 

@@ -1,15 +1,14 @@
 //! The infinite canvas widget: renders the board through the camera and handles navigation input.
 
+mod editing;
 mod imp;
 mod input;
 mod leader_menu;
 
-use crate::import::LoadedImage;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk4 as gtk;
-use shaddowref_core::board::{Command, ImageItem, row_layout};
 use shaddowref_core::config::Config;
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, Step};
@@ -57,50 +56,17 @@ impl CanvasWidget {
         Vec2::new(self.width() as f64, self.height() as f64)
     }
 
-    /// Add a decoded image to the right of the existing content.
-    pub fn add_image(&self, img: &LoadedImage) {
-        let pos = self.imp().board.borrow().next_placement(PLACEMENT_GAP);
-        self.insert_image(img, pos);
-        self.queue_draw();
-    }
-
-    /// Add images in a row centered on `center` (world coordinates).
-    pub fn add_images_at(&self, imgs: &[LoadedImage], center: Vec2) {
-        if imgs.is_empty() {
-            return;
-        }
-        let sizes: Vec<Vec2> = imgs
-            .iter()
-            .map(|i| Vec2::new(i.decoded.width as f64, i.decoded.height as f64))
-            .collect();
-        let positions = row_layout(&sizes, center, PLACEMENT_GAP);
-        for (img, pos) in imgs.iter().zip(positions) {
-            self.insert_image(img, pos);
-        }
-        self.queue_draw();
-    }
-
-    fn insert_image(&self, img: &LoadedImage, position: Vec2) {
-        let imp = self.imp();
-        imp.textures
-            .borrow_mut()
-            .entry(img.asset.clone())
-            .or_insert_with(|| img.texture());
-        let mut board = imp.board.borrow_mut();
-        let item = ImageItem {
-            id: board.alloc_id(),
-            asset: img.asset.clone(),
-            position,
-            size: Vec2::new(img.decoded.width as f64, img.decoded.height as f64),
-            scale: 1.0,
-        };
-        if let Err(e) = board.apply(Command::AddImage(item)) {
-            tracing::error!("add image: {e}");
-        }
-    }
-
     pub fn screen_to_world(&self, p: Vec2) -> Vec2 {
         self.imp().camera.borrow().screen_to_world(p)
+    }
+
+    pub fn world_to_screen(&self, p: Vec2) -> Vec2 {
+        self.imp().camera.borrow().world_to_screen(p)
+    }
+
+    pub fn world_rect_to_screen(&self, r: &Rect) -> Rect {
+        let cam = self.imp().camera.borrow();
+        Rect::from_origin_size(cam.world_to_screen(r.min), r.size() * cam.zoom())
     }
 
     /// Update the space-menu state: shows/hides the panel and the grab cursor.
@@ -202,6 +168,14 @@ impl CanvasWidget {
             Action::FrameAll => self.frame_all(),
             Action::Paste => crate::import::paste(self),
             Action::ImportImages => crate::import::open_dialog(self),
+            Action::Undo => self.undo(),
+            Action::Redo => self.redo(),
+            Action::DeleteSelection => self.delete_selection(),
+            Action::SelectAll => self.select_all(),
+            Action::ClearSelection => self.set_selection(Vec::new()),
+            Action::BringToFront => self.bring_to_front(),
+            Action::SendToBack => self.send_to_back(),
+            Action::FrameSelection => self.frame_selection(),
         }
     }
 }

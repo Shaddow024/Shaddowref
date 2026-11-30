@@ -4,6 +4,7 @@
 
 use crate::geometry::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use thiserror::Error;
 
@@ -48,15 +49,41 @@ impl ImageItem {
     }
 }
 
+/// New placement of one item, used by [`Command::SetGeometry`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Geometry {
+    pub id: ItemId,
+    pub position: Vec2,
+    pub scale: f64,
+}
+
+/// A board change. [`Board::apply`] returns the inverse command, which is what undo replays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    /// Add on top.
     AddImage(ImageItem),
+    /// Insert items at z-indices (ascending). Inverse of `Remove`.
+    Insert(Vec<(usize, ImageItem)>),
+    Remove(Vec<ItemId>),
+    Move {
+        ids: Vec<ItemId>,
+        delta: Vec2,
+    },
+    SetGeometry(Vec<Geometry>),
+    /// The complete new z-order (bottom to top); must be a permutation of the current items.
+    Reorder(Vec<ItemId>),
+    /// Applied in order, atomically: if one fails, the earlier ones are rolled back.
+    Batch(Vec<Command>),
 }
 
 #[derive(Debug, Error, PartialEq)]
 pub enum BoardError {
     #[error("item {0:?} already exists")]
     DuplicateId(ItemId),
+    #[error("item {0:?} does not exist")]
+    UnknownId(ItemId),
+    #[error("reorder is not a permutation of the current items")]
+    InvalidOrder,
 }
 
 /// Items in z-order: later items are drawn on top.
@@ -86,17 +113,181 @@ impl Board {
         self.items.iter().find(|i| i.id == id)
     }
 
-    pub fn apply(&mut self, cmd: Command) -> Result<(), BoardError> {
+    /// Apply `cmd` and return its inverse. On error the board is unchanged (including `next_id`).
+    pub fn apply(&mut self, cmd: Command) -> Result<Command, BoardError> {
         match cmd {
             Command::AddImage(item) => {
                 if self.item(item.id).is_some() {
                     return Err(BoardError::DuplicateId(item.id));
                 }
-                self.next_id = self.next_id.max(item.id.0 + 1);
+                let id = item.id;
+                self.next_id = self.next_id.max(id.0 + 1);
                 self.items.push(item);
+                Ok(Command::Remove(vec![id]))
+            }
+            Command::Insert(list) => {
+                let mut seen = HashSet::new();
+                for (_, it) in &list {
+                    if self.item(it.id).is_some() || !seen.insert(it.id) {
+                        return Err(BoardError::DuplicateId(it.id));
+                    }
+                }
+                let ids = list.iter().map(|(_, it)| it.id).collect();
+                for (index, it) in list {
+                    self.next_id = self.next_id.max(it.id.0 + 1);
+                    let index = index.min(self.items.len());
+                    self.items.insert(index, it);
+                }
+                Ok(Command::Remove(ids))
+            }
+            Command::Remove(ids) => {
+                let mut seen = HashSet::new();
+                let mut indices = Vec::new();
+                for id in ids {
+                    if seen.insert(id) {
+                        indices.push(self.index_of(id).ok_or(BoardError::UnknownId(id))?);
+                    }
+                }
+                indices.sort_unstable();
+                let removed: Vec<(usize, ImageItem)> = indices
+                    .iter()
+                    .rev()
+                    .map(|&i| (i, self.items.remove(i)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                Ok(Command::Insert(removed))
+            }
+            Command::Move { ids, delta } => {
+                let indices = self.indices_of(&ids)?;
+                // The inverse restores the exact old positions: `(p + d) - d` drifts in floating point.
+                let mut old = Vec::with_capacity(indices.len());
+                for &i in &indices {
+                    let it = &self.items[i];
+                    old.push(Geometry {
+                        id: it.id,
+                        position: it.position,
+                        scale: it.scale,
+                    });
+                }
+                for i in indices {
+                    self.items[i].position += delta;
+                }
+                old.reverse();
+                Ok(Command::SetGeometry(old))
+            }
+            Command::SetGeometry(geoms) => {
+                let ids: Vec<ItemId> = geoms.iter().map(|g| g.id).collect();
+                let indices = self.indices_of(&ids)?;
+                let mut old = Vec::with_capacity(geoms.len());
+                for (i, g) in indices.into_iter().zip(geoms) {
+                    let it = &mut self.items[i];
+                    old.push(Geometry {
+                        id: it.id,
+                        position: it.position,
+                        scale: it.scale,
+                    });
+                    it.position = g.position;
+                    it.scale = g.scale;
+                }
+                // Restore in reverse so duplicate ids end up at their original values.
+                old.reverse();
+                Ok(Command::SetGeometry(old))
+            }
+            Command::Reorder(order) => {
+                if order.len() != self.items.len() {
+                    return Err(BoardError::InvalidOrder);
+                }
+                let mut by_id: HashMap<ItemId, &ImageItem> =
+                    self.items.iter().map(|i| (i.id, i)).collect();
+                let mut new_items = Vec::with_capacity(order.len());
+                for id in &order {
+                    let it = by_id.remove(id).ok_or(BoardError::InvalidOrder)?;
+                    new_items.push(it.clone());
+                }
+                let old = self.items.iter().map(|i| i.id).collect();
+                self.items = new_items;
+                Ok(Command::Reorder(old))
+            }
+            Command::Batch(cmds) => {
+                let next_id = self.next_id;
+                let mut inverses = Vec::with_capacity(cmds.len());
+                for c in cmds {
+                    match self.apply(c) {
+                        Ok(inv) => inverses.push(inv),
+                        Err(e) => {
+                            for inv in inverses.into_iter().rev() {
+                                // Inverses of just-applied commands cannot fail.
+                                let _ = self.apply(inv);
+                            }
+                            self.next_id = next_id;
+                            return Err(e);
+                        }
+                    }
+                }
+                inverses.reverse();
+                Ok(Command::Batch(inverses))
             }
         }
-        Ok(())
+    }
+
+    fn index_of(&self, id: ItemId) -> Option<usize> {
+        self.items.iter().position(|i| i.id == id)
+    }
+
+    /// Indices of `ids`, failing on the first unknown one.
+    fn indices_of(&self, ids: &[ItemId]) -> Result<Vec<usize>, BoardError> {
+        ids.iter()
+            .map(|&id| self.index_of(id).ok_or(BoardError::UnknownId(id)))
+            .collect()
+    }
+
+    /// Topmost item containing world point `p`.
+    pub fn hit_test(&self, p: Vec2) -> Option<ItemId> {
+        self.items
+            .iter()
+            .rev()
+            .find(|i| i.bounds().contains(p))
+            .map(|i| i.id)
+    }
+
+    /// Items intersecting `r`, bottom to top.
+    pub fn ids_in_rect(&self, r: &Rect) -> Vec<ItemId> {
+        self.items
+            .iter()
+            .filter(|i| i.bounds().intersects(r))
+            .map(|i| i.id)
+            .collect()
+    }
+
+    /// Union of the bounds of the given items (unknown ids are skipped).
+    pub fn bounds_of(&self, ids: &[ItemId]) -> Option<Rect> {
+        self.items
+            .iter()
+            .filter(|i| ids.contains(&i.id))
+            .map(ImageItem::bounds)
+            .reduce(|a, b| a.union(&b))
+    }
+
+    /// Current z-order with `ids` moved to the top, keeping their relative order.
+    pub fn order_bring_to_front(&self, ids: &[ItemId]) -> Vec<ItemId> {
+        let (sel, rest): (Vec<ItemId>, Vec<ItemId>) = self
+            .items
+            .iter()
+            .map(|i| i.id)
+            .partition(|id| ids.contains(id));
+        rest.into_iter().chain(sel).collect()
+    }
+
+    /// Current z-order with `ids` moved to the bottom, keeping their relative order.
+    pub fn order_send_to_back(&self, ids: &[ItemId]) -> Vec<ItemId> {
+        let (sel, rest): (Vec<ItemId>, Vec<ItemId>) = self
+            .items
+            .iter()
+            .map(|i| i.id)
+            .partition(|id| ids.contains(id));
+        sel.into_iter().chain(rest).collect()
     }
 
     /// Union of all item bounds, or `None` for an empty board.
@@ -204,6 +395,213 @@ mod tests {
         b.apply(Command::AddImage(first.clone())).unwrap();
         b.apply(Command::AddImage(second.clone())).unwrap();
         assert_eq!(b.items(), &[first, second]);
+    }
+
+    // ---- commands & inverses ----
+
+    /// Board with three 10x10 items at x = 0, 20, 40 (ids 0, 1, 2).
+    fn three() -> Board {
+        let mut b = Board::new();
+        for x in [0.0, 20.0, 40.0] {
+            let it = item(&mut b, (x, 0.0), (10.0, 10.0));
+            b.apply(Command::AddImage(it)).unwrap();
+        }
+        b
+    }
+
+    fn ids(b: &Board) -> Vec<u64> {
+        b.items().iter().map(|i| i.id.0).collect()
+    }
+
+    /// Applying a command and then its inverse restores the items exactly.
+    fn assert_roundtrip(mut b: Board, cmd: Command) {
+        let before = b.items().to_vec();
+        let inverse = b.apply(cmd.clone()).unwrap();
+        assert_ne!(b.items(), &before[..], "{cmd:?} changed nothing");
+        let redo = b.apply(inverse).unwrap();
+        assert_eq!(b.items(), &before[..], "inverse of {cmd:?} did not restore");
+        b.apply(redo).unwrap();
+    }
+
+    #[test]
+    fn add_image_inverse_is_remove() {
+        let mut b = three();
+        let it = item(&mut b, (0.0, 50.0), (5.0, 5.0));
+        let id = it.id;
+        assert_eq!(
+            b.apply(Command::AddImage(it)).unwrap(),
+            Command::Remove(vec![id])
+        );
+    }
+
+    #[test]
+    fn remove_restores_original_z_positions() {
+        assert_roundtrip(three(), Command::Remove(vec![ItemId(0), ItemId(2)]));
+        let mut b = three();
+        b.apply(Command::Remove(vec![ItemId(1)])).unwrap();
+        assert_eq!(ids(&b), vec![0, 2]);
+    }
+
+    #[test]
+    fn remove_unknown_id_fails_without_change() {
+        let mut b = three();
+        assert_eq!(
+            b.apply(Command::Remove(vec![ItemId(0), ItemId(99)])),
+            Err(BoardError::UnknownId(ItemId(99)))
+        );
+        assert_eq!(ids(&b), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn move_and_inverse() {
+        let mut b = three();
+        b.apply(Command::Move {
+            ids: vec![ItemId(1)],
+            delta: Vec2::new(5.0, -5.0),
+        })
+        .unwrap();
+        assert_eq!(b.item(ItemId(1)).unwrap().position, Vec2::new(25.0, -5.0));
+        assert_roundtrip(
+            three(),
+            Command::Move {
+                ids: vec![ItemId(0), ItemId(2)],
+                delta: Vec2::new(1.0, 2.0),
+            },
+        );
+    }
+
+    #[test]
+    fn set_geometry_and_inverse() {
+        let g = Geometry {
+            id: ItemId(2),
+            position: Vec2::new(-1.0, -1.0),
+            scale: 3.0,
+        };
+        let mut b = three();
+        b.apply(Command::SetGeometry(vec![g])).unwrap();
+        let it = b.item(ItemId(2)).unwrap();
+        assert_eq!((it.position, it.scale), (g.position, 3.0));
+        assert_roundtrip(three(), Command::SetGeometry(vec![g]));
+    }
+
+    #[test]
+    fn reorder_and_inverse() {
+        let mut b = three();
+        b.apply(Command::Reorder(vec![ItemId(2), ItemId(0), ItemId(1)]))
+            .unwrap();
+        assert_eq!(ids(&b), vec![2, 0, 1]);
+        assert_roundtrip(
+            three(),
+            Command::Reorder(vec![ItemId(1), ItemId(2), ItemId(0)]),
+        );
+    }
+
+    #[test]
+    fn reorder_must_be_a_permutation() {
+        let mut b = three();
+        for bad in [vec![0, 1], vec![0, 1, 1], vec![0, 1, 2, 3], vec![0, 1, 9]] {
+            let order = bad.into_iter().map(ItemId).collect();
+            assert_eq!(
+                b.apply(Command::Reorder(order)),
+                Err(BoardError::InvalidOrder)
+            );
+        }
+        assert_eq!(ids(&b), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn batch_roundtrip_and_atomicity() {
+        assert_roundtrip(
+            three(),
+            Command::Batch(vec![
+                Command::Move {
+                    ids: vec![ItemId(0)],
+                    delta: Vec2::new(1.0, 1.0),
+                },
+                Command::Remove(vec![ItemId(1)]),
+            ]),
+        );
+        let mut b = three();
+        let before = b.items().to_vec();
+        let res = b.apply(Command::Batch(vec![
+            Command::Move {
+                ids: vec![ItemId(0)],
+                delta: Vec2::new(1.0, 1.0),
+            },
+            Command::Remove(vec![ItemId(42)]),
+        ]));
+        assert_eq!(res, Err(BoardError::UnknownId(ItemId(42))));
+        assert_eq!(b.items(), &before[..], "failed batch must roll back");
+    }
+
+    #[test]
+    fn move_undo_is_bit_exact() {
+        let mut b = Board::new();
+        let mut it = item(&mut b, (0.1, 0.7), (10.0, 10.0));
+        it.id = ItemId(0);
+        b.apply(Command::AddImage(it)).unwrap();
+        let before = b.items().to_vec();
+        let inverse = b
+            .apply(Command::Move {
+                ids: vec![ItemId(0)],
+                delta: Vec2::new(0.2, 0.1),
+            })
+            .unwrap();
+        b.apply(inverse).unwrap();
+        assert_eq!(b.items(), &before[..], "float drift after undo");
+    }
+
+    #[test]
+    fn failed_batch_leaves_board_fully_unchanged() {
+        let mut b = Board::new();
+        let before = b.clone();
+        let mut it = item(&mut b.clone(), (0.0, 0.0), (1.0, 1.0));
+        it.id = ItemId(100);
+        let res = b.apply(Command::Batch(vec![
+            Command::AddImage(it),
+            Command::Remove(vec![ItemId(7)]),
+        ]));
+        assert!(res.is_err());
+        assert_eq!(b, before, "next_id must be restored too");
+    }
+
+    // ---- queries ----
+
+    #[test]
+    fn hit_test_returns_topmost() {
+        let mut b = three();
+        let top = item(&mut b, (5.0, 5.0), (10.0, 10.0));
+        let top_id = top.id;
+        b.apply(Command::AddImage(top)).unwrap();
+        assert_eq!(b.hit_test(Vec2::new(7.0, 7.0)), Some(top_id));
+        assert_eq!(b.hit_test(Vec2::new(1.0, 1.0)), Some(ItemId(0)));
+        assert_eq!(b.hit_test(Vec2::new(15.0, 1.0)), None);
+    }
+
+    #[test]
+    fn ids_in_rect_intersects_in_z_order() {
+        let b = three();
+        let r = Rect::from_origin_size(Vec2::new(5.0, 5.0), Vec2::new(20.0, 20.0));
+        assert_eq!(b.ids_in_rect(&r), vec![ItemId(0), ItemId(1)]);
+    }
+
+    #[test]
+    fn bounds_of_subset() {
+        let b = three();
+        let r = b.bounds_of(&[ItemId(0), ItemId(2), ItemId(77)]).unwrap();
+        assert_eq!((r.min, r.max), (Vec2::new(0.0, 0.0), Vec2::new(50.0, 10.0)));
+        assert_eq!(b.bounds_of(&[]), None);
+    }
+
+    #[test]
+    fn z_order_helpers() {
+        let mut b = three();
+        let extra = item(&mut b, (0.0, 0.0), (1.0, 1.0));
+        b.apply(Command::AddImage(extra)).unwrap(); // order: 0 1 2 3
+        let front = b.order_bring_to_front(&[ItemId(2), ItemId(0)]);
+        assert_eq!(front, vec![ItemId(1), ItemId(3), ItemId(0), ItemId(2)]);
+        let back = b.order_send_to_back(&[ItemId(3), ItemId(1)]);
+        assert_eq!(back, vec![ItemId(1), ItemId(3), ItemId(0), ItemId(2)]);
     }
 
     #[test]

@@ -24,7 +24,10 @@ data/                .desktop, icon, niri-example.kdl, default config
 ### Invariants (don't break these)
 
 1. **Every board change is a serializable `Command`** (`serde`) applied through one `apply(Command)` path.
-   Mouse tools, undo/redo, IPC, and MCP all go through it. Never mutate the `Board` directly from UI code.
+   `Board::apply` returns the inverse command; `History` (undo/redo) is built on that. In the UI, go through
+   `CanvasWidget::apply_command` so every change is undoable. Mouse tools, undo/redo, IPC, and MCP all go through it.
+   Never mutate the `Board` directly from UI code. While a drag is in progress, show an `edit::Preview` and apply a
+   single command when it ends.
 2. **`shaddowref-core` stays GTK-free** so it can be unit-tested and shared with the MCP bridge.
 3. **The UI thread never blocks.** Decode, download, and file I/O run via `gio::spawn_blocking`, with results sent back over `async-channel`/`glib::spawn_future_local`.
 4. Data flow: input → tool state machine → `Command` → `history.apply()` → `Board` → `queue_draw()`.
@@ -70,9 +73,17 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - **TDD for `shaddowref-core`** and other pure logic (decode, format, commands): write failing tests first, then implement.
 - The GTK layer (rendering, gestures, DnD) is kept thin and verified by running the app.
   **The app is single-instance:** if the user has it open, launching it again forwards the files to their window.
-  For test runs always use `SHADDOWREF_NON_UNIQUE=1` to get a separate process. To screenshot it on niri:
-  `niri msg action screenshot-window --id <id> --write-to-disk false && wl-paste --type image/png > shot.png`
-  (get the id from `niri msg --json windows`). Note that this overwrites the user's clipboard.
+  For test runs always use `SHADDOWREF_NON_UNIQUE=1` to get a separate process.
+  `cargo test`/`clippy` don't rebuild the app binary, so run `cargo build` before a visual check.
+- Screenshot recipe on niri. Pick the window **by PID**, because the user may have their own instance open:
+  ```sh
+  (SHADDOWREF_NON_UNIQUE=1 timeout 7 ./target/debug/shaddowref img.png &) ; sleep 3
+  PID=$(pgrep -n -f "debug/shaddowref img.png")
+  ID=$(niri msg --json windows | python3 -c "import json,sys; print([w['id'] for w in json.load(sys.stdin) if w.get('pid')==$PID][0])")
+  niri msg action screenshot-window --id $ID --write-to-disk false && wl-paste --type image/png > shot.png
+  ```
+  This overwrites the user's clipboard. There is no key-injection tool, so keyboard/pointer behaviour must be tested by the user.
+- The user's shell aliases `cp` to `cp -i`; use `command cp -f` in scripts. Never leave a bare `cat` reading stdin.
 
 ## Conventions
 
@@ -92,7 +103,7 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M0 scaffold: workspace, window, empty canvas widget, config loading
 - [x] M1 canvas: camera, pan/zoom at cursor, render images, frame-all
 - [x] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
-- [ ] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
+- [x] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
 - [ ] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [ ] M5 IPC: socket server + `shaddowref-ipc`
 - [ ] M6 MCP bridge: `shaddowref-mcp`
