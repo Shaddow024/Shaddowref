@@ -36,6 +36,10 @@ data/                .desktop, icon, niri-example.kdl, default config
 - Downloads: `ureq` (blocking, on a worker thread). No tokio in the GTK app.
 - File format `.shref`: a zip with `board.json` and `images/<blake3>.<ext>`. Originals are stored uncompressed and deduped by hash.
 - Config: `$XDG_CONFIG_HOME/shaddowref/config.toml` (TOML, `#[serde(default)]` on everything). A missing file means defaults. **Never write to the user's config.** An invalid config logs a warning and falls back to defaults. Live-reloads via `gio::FileMonitor`.
+- Hotkeys: `shaddowref_core::keymap` maps key combos (`"shift+h"`) to `Action`s. The defaults live in `DEFAULT_BINDINGS`.
+  **`hotkeys.md` is the user-facing list.** Update it whenever a binding or mouse gesture changes; a unit test checks that every default binding appears there.
+  New keyboard features should be an `Action` plus a binding, never a hard-coded key match. Pan/zoom-like actions should be
+  `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
 - Logging: `tracing`. Control it with `RUST_LOG=shaddowref=debug`.
 
 ### Drag-and-drop (the tricky part)
@@ -51,6 +55,8 @@ A DnD inspector debug mode logs every offered mime type. Use it to test new sour
 ```sh
 cargo build                          # build everything
 cargo run -p shaddowref              # run the app
+cargo run -p shaddowref -- a.png b.jpg   # open images (also adds to an already-running instance)
+cargo run -p shaddowref -- --print-default-config
 RUST_LOG=shaddowref=debug cargo run -p shaddowref
 cargo test --workspace               # tests (most live in shaddowref-core)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -58,6 +64,13 @@ cargo fmt --all
 ```
 
 Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v4_20` or newer.
+
+## Testing approach
+
+- **TDD for `shaddowref-core`** and other pure logic (decode, format, commands): write failing tests first, then implement.
+- The GTK layer (rendering, gestures, DnD) is kept thin and verified by running the app. To screenshot it on niri:
+  `niri msg action screenshot-window --id <id> --write-to-disk false && wl-paste --type image/png > shot.png`
+  (get the id from `niri msg --json windows`). Note that this overwrites the user's clipboard.
 
 ## Conventions
 
@@ -74,8 +87,8 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 
 ## Milestones
 
-- [ ] M0 scaffold: workspace, window, empty canvas widget, config loading
-- [ ] M1 canvas: camera, pan/zoom at cursor, render images, frame-all
+- [x] M0 scaffold: workspace, window, empty canvas widget, config loading
+- [x] M1 canvas: camera, pan/zoom at cursor, render images, frame-all
 - [ ] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
 - [ ] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
 - [ ] M4 persistence: `.shref` save/load, autosave, open from CLI

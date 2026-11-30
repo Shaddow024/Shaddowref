@@ -1,0 +1,25 @@
+# Shaddowref configuration
+# Location: $XDG_CONFIG_HOME/shaddowref/config.toml (usually ~/.config/shaddowref/config.toml)
+# Every key is optional; missing keys use the defaults shown here.
+# Changes are picked up live while Shaddowref is running.
+
+[canvas]
+# Background color: "#rrggbb" or "#rrggbbaa"
+background = "#1e1e1e"
+# Zoom multiplier per scroll-wheel step (must be > 1.0 and <= 4.0)
+zoom_speed = 1.15
+# Smooth (trilinear) filtering when images are scaled. false = nearest neighbour (pixel art).
+smooth_scaling = true
+
+[import]
+download_timeout_secs = 15
+# Images larger than this (either side, in pixels) are downscaled on import
+max_image_dimension = 16384
+
+[autosave]
+enabled = true
+interval_secs = 60
+
+[ipc]
+# Local control socket, used by shaddowref-mcp
+enabled = true

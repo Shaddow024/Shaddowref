@@ -1,0 +1,8 @@
+// Example niri window rule for Shaddowref. Paste into ~/.config/niri/config.kdl.
+window-rule {
+    match app-id="^io\\.github\\.shaddowref$"
+    open-floating true
+    default-column-width { fixed 1000; }
+    default-window-height { fixed 700; }
+    // opacity 0.95
+}

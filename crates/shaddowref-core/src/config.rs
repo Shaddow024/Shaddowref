@@ -1,0 +1,309 @@
+//! User configuration, read from `$XDG_CONFIG_HOME/shaddowref/config.toml`.
+//!
+//! The app never writes this file. Missing file or keys mean defaults.
+
+use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Commented template with every option at its default value.
+pub const DEFAULT_CONFIG_TOML: &str = include_str!("default_config.toml");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    /// Parse `#rrggbb` or `#rrggbbaa`.
+    pub fn parse_hex(s: &str) -> Option<Color> {
+        let hex = s.strip_prefix('#')?;
+        if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        Some(Color {
+            r: byte(0)?,
+            g: byte(2)?,
+            b: byte(4)?,
+            a: if hex.len() == 8 { byte(6)? } else { 255 },
+        })
+    }
+}
+
+impl TryFrom<String> for Color {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Color::parse_hex(&s)
+            .ok_or_else(|| format!("invalid color {s:?}, expected \"#rrggbb\" or \"#rrggbbaa\""))
+    }
+}
+
+impl From<Color> for String {
+    fn from(c: Color) -> String {
+        if c.a == 255 {
+            format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+        } else {
+            format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CanvasConfig {
+    pub background: Color,
+    pub zoom_speed: f64,
+    pub smooth_scaling: bool,
+}
+
+impl Default for CanvasConfig {
+    fn default() -> Self {
+        Self {
+            background: Color::rgb(0x1e, 0x1e, 0x1e),
+            zoom_speed: 1.15,
+            smooth_scaling: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImportConfig {
+    pub download_timeout_secs: u64,
+    pub max_image_dimension: u32,
+}
+
+impl Default for ImportConfig {
+    fn default() -> Self {
+        Self {
+            download_timeout_secs: 15,
+            max_image_dimension: 16384,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutosaveConfig {
+    pub enabled: bool,
+    pub interval_secs: u64,
+}
+
+impl Default for AutosaveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IpcConfig {
+    pub enabled: bool,
+}
+
+impl Default for IpcConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub canvas: CanvasConfig,
+    pub import: ImportConfig,
+    pub autosave: AutosaveConfig,
+    pub ipc: IpcConfig,
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("could not read {path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("invalid config: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+}
+
+impl Config {
+    pub fn from_toml_str(s: &str) -> Result<Config, ConfigError> {
+        let config: Config = toml::from_str(s)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Load from `path`. `Ok(None)` if the file does not exist.
+    pub fn load(path: &Path) -> Result<Option<Config>, ConfigError> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => Self::from_toml_str(&s).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let z = self.canvas.zoom_speed;
+        // Written so that NaN fails too.
+        if !(z > 1.0 && z <= 4.0) {
+            return Err(ConfigError::Invalid(format!(
+                "canvas.zoom_speed must be > 1.0 and <= 4.0, got {z}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Resolve the config file path per the XDG base directory spec.
+/// A relative `XDG_CONFIG_HOME` is invalid and ignored.
+pub fn config_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    let base = xdg_config_home
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            home.filter(|h| !h.is_empty())
+                .map(|h| Path::new(h).join(".config"))
+        })?;
+    Some(base.join("shaddowref").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_template_matches_default_struct() {
+        assert_eq!(
+            Config::from_toml_str(DEFAULT_CONFIG_TOML).unwrap(),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn empty_file_is_default() {
+        assert_eq!(Config::from_toml_str("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn partial_override_keeps_other_defaults() {
+        let c = Config::from_toml_str("[canvas]\nbackground = \"#ff8000\"\n").unwrap();
+        assert_eq!(c.canvas.background, Color::rgb(255, 128, 0));
+        assert_eq!(c.canvas.zoom_speed, CanvasConfig::default().zoom_speed);
+        assert_eq!(c.autosave, AutosaveConfig::default());
+    }
+
+    #[test]
+    fn unknown_key_is_an_error() {
+        let err = Config::from_toml_str("[canvas]\nbackgrund = \"#000000\"\n").unwrap_err();
+        assert!(err.to_string().contains("backgrund"), "{err}");
+    }
+
+    #[test]
+    fn bad_color_is_an_error() {
+        assert!(Config::from_toml_str("[canvas]\nbackground = \"red\"\n").is_err());
+    }
+
+    #[test]
+    fn zoom_speed_out_of_range_is_an_error() {
+        for v in ["1.0", "0.5", "4.5", "nan"] {
+            let s = format!("[canvas]\nzoom_speed = {v}\n");
+            assert!(
+                matches!(Config::from_toml_str(&s), Err(ConfigError::Invalid(_))),
+                "zoom_speed = {v} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn color_parsing() {
+        assert_eq!(
+            Color::parse_hex("#1e1e1e"),
+            Some(Color::rgb(0x1e, 0x1e, 0x1e))
+        );
+        assert_eq!(
+            Color::parse_hex("#FFFFFF80"),
+            Some(Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 0x80
+            })
+        );
+        for bad in ["", "#", "1e1e1e", "#1e1e1", "#1e1e1e1", "#gggggg", "#ééé"] {
+            assert_eq!(Color::parse_hex(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn color_roundtrips_to_string() {
+        let c = Color {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 4,
+        };
+        assert_eq!(Color::try_from(String::from(c)).unwrap(), c);
+        assert_eq!(String::from(Color::rgb(0xab, 0xcd, 0xef)), "#abcdef");
+    }
+
+    #[test]
+    fn config_path_prefers_absolute_xdg() {
+        let p = config_path(Some(OsStr::new("/x/cfg")), Some(OsStr::new("/home/u")));
+        assert_eq!(p, Some(PathBuf::from("/x/cfg/shaddowref/config.toml")));
+    }
+
+    #[test]
+    fn config_path_falls_back_to_home() {
+        let expected = Some(PathBuf::from("/home/u/.config/shaddowref/config.toml"));
+        assert_eq!(config_path(None, Some(OsStr::new("/home/u"))), expected);
+        assert_eq!(
+            config_path(Some(OsStr::new("")), Some(OsStr::new("/home/u"))),
+            expected
+        );
+        assert_eq!(
+            config_path(Some(OsStr::new("rel/cfg")), Some(OsStr::new("/home/u"))),
+            expected
+        );
+    }
+
+    #[test]
+    fn config_path_none_without_any_base() {
+        assert_eq!(config_path(None, None), None);
+    }
+
+    #[test]
+    fn load_missing_file_is_none() {
+        let p = std::env::temp_dir().join("shaddowref-test-does-not-exist/config.toml");
+        assert!(Config::load(&p).unwrap().is_none());
+    }
+
+    #[test]
+    fn load_reads_file() {
+        let dir = std::env::temp_dir().join(format!("shaddowref-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.toml");
+        std::fs::write(&p, "[autosave]\nenabled = false\n").unwrap();
+        let c = Config::load(&p).unwrap().unwrap();
+        assert!(!c.autosave.enabled);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

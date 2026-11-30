@@ -1,0 +1,13 @@
+[package]
+name = "shaddowref"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shaddowref-core.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+gtk4 = { workspace = true, features = ["v4_20"] }
+image.workspace = true
