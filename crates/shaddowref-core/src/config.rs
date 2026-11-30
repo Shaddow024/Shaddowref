@@ -176,14 +176,25 @@ impl Config {
 /// Resolve the config file path per the XDG base directory spec.
 /// A relative `XDG_CONFIG_HOME` is invalid and ignored.
 pub fn config_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    let base = xdg_config_home
-        .map(PathBuf::from)
+    xdg_base(xdg_config_home, home, ".config")
+        .map(|base| base.join("shaddowref").join("config.toml"))
+}
+
+/// Where the recovery autosave lives, per the XDG base directory spec
+/// (`$XDG_STATE_HOME/shaddowref/recovery.shref`, default `~/.local/state/...`).
+pub fn recovery_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    xdg_base(xdg_state_home, home, ".local/state")
+        .map(|base| base.join("shaddowref").join("recovery.shref"))
+}
+
+/// `$XDG_*` if set and absolute, else `$HOME/<fallback>`.
+fn xdg_base(xdg: Option<&OsStr>, home: Option<&OsStr>, fallback: &str) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
             home.filter(|h| !h.is_empty())
-                .map(|h| Path::new(h).join(".config"))
-        })?;
-    Some(base.join("shaddowref").join("config.toml"))
+                .map(|h| Path::new(h).join(fallback))
+        })
 }
 
 #[cfg(test)]
@@ -283,6 +294,23 @@ mod tests {
             config_path(Some(OsStr::new("rel/cfg")), Some(OsStr::new("/home/u"))),
             expected
         );
+    }
+
+    #[test]
+    fn recovery_path_follows_xdg_state_home() {
+        assert_eq!(
+            recovery_path(Some(OsStr::new("/x/state")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/x/state/shaddowref/recovery.shref"))
+        );
+        let fallback = Some(PathBuf::from(
+            "/home/u/.local/state/shaddowref/recovery.shref",
+        ));
+        assert_eq!(recovery_path(None, Some(OsStr::new("/home/u"))), fallback);
+        assert_eq!(
+            recovery_path(Some(OsStr::new("rel")), Some(OsStr::new("/home/u"))),
+            fallback
+        );
+        assert_eq!(recovery_path(None, None), None);
     }
 
     #[test]

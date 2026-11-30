@@ -42,6 +42,10 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
 | `space f` | Frame all images | `frame-all` |
 | `space d` | Delete selected images | `delete-selection` |
+| `space n` | New (empty) board | `new-board` |
+| `space o` | Open a `.shref` board | `open-board` |
+| `space s` | Save board (asks for a file the first time) | `save-board` |
+| `space shift+s` | Save board as… | `save-board-as` |
 
 ## Selection & editing
 
@@ -57,6 +61,16 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `shift+f` | Frame selection (or all, if nothing is selected) | `frame-selection` |
 
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
+
+## Files
+
+| Keys | Action | Action id |
+|---|---|---|
+| `ctrl+s` | Save board | `save-board` |
+| `ctrl+shift+s` | Save board as… | `save-board-as` |
+
+Boards are `.shref` files (a zip with `board.json` and the original images). Unsaved changes are
+autosaved to `~/.local/state/shaddowref/recovery.shref` and offered for restore on the next start.
 
 ## Import
 

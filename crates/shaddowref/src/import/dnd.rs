@@ -50,6 +50,7 @@ pub fn install(canvas: &CanvasWidget) {
         let cfg = canvas.config().import;
         let drop = drop.clone();
         let placeholder = canvas.add_placeholder(at);
+        let generation = canvas.generation();
         glib::spawn_future_local(async move {
             let provider = Provider::Drop(drop.clone());
             let payloads = gather(&provider).await;
@@ -61,7 +62,7 @@ pub fn install(canvas: &CanvasWidget) {
             });
             let imgs = resolve(payloads, &cfg).await;
             canvas.remove_placeholder(placeholder);
-            canvas.add_images_at(&imgs, at);
+            canvas.add_images_at(&imgs, at, generation);
         });
         true
     });

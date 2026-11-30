@@ -1,5 +1,6 @@
 mod canvas;
 mod config;
+mod document;
 mod import;
 mod window;
 
@@ -47,13 +48,28 @@ fn main() -> glib::ExitCode {
     });
 
     app.connect_activate(|app| {
-        window::present(app);
+        let window = window::present(app);
+        if window.created {
+            let canvas = window.canvas();
+            glib::spawn_future_local(async move {
+                document::offer_recovery(&canvas).await;
+            });
+        }
     });
 
     // `shaddowref a.png b.jpg`, also forwarded to the running instance.
     app.connect_open(|app, files, _hint| {
         let window = window::present(app);
-        import::load_files(&window.canvas(), files.to_vec());
+        let canvas = window.canvas();
+        let (boards, images): (Vec<gio::File>, Vec<gio::File>) = files
+            .iter()
+            .cloned()
+            .partition(|f| f.path().is_some_and(|p| document::is_board_file(&p)));
+        if boards.len() > 1 {
+            tracing::warn!("several boards given; opening only the first");
+        }
+        let board = boards.first().and_then(|f| f.path());
+        document::spawn_handle_cli(&canvas, window.created, board, images);
     });
 
     app.run()

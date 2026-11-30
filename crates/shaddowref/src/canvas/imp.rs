@@ -6,12 +6,14 @@ use shaddowref_core::board::{AssetId, Board, ImageItem, ItemId};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::{Color, Config};
 use shaddowref_core::edit::{Corner, Preview};
+use shaddowref_core::format::AssetBytes;
 use shaddowref_core::geometry::{Rect, Vec2};
-use shaddowref_core::history::History;
+use shaddowref_core::history::{History, Revision};
 use shaddowref_core::keymap::Keymap;
 use shaddowref_core::leader::Leader;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// Width of the highlight border shown while a drag hovers (pixels).
 const DROP_BORDER_WIDTH: f32 = 3.0;
@@ -59,6 +61,25 @@ pub struct CanvasWidget {
     pub rubber: Cell<Option<Rect>>,
     pub camera: RefCell<Camera>,
     pub textures: RefCell<HashMap<AssetId, gdk::Texture>>,
+    /// Original bytes of every image ever added this session (needed to save boards; kept for undo).
+    pub assets: RefCell<HashMap<AssetId, AssetBytes>>,
+    /// File the board was last opened from / saved to.
+    pub file_path: RefCell<Option<PathBuf>>,
+    /// Dirty regardless of history (e.g. restored from a recovery autosave).
+    pub force_dirty: Cell<bool>,
+    /// Revision last written to the recovery file.
+    pub autosaved: Cell<Option<Revision>>,
+    /// The user already confirmed closing with unsaved changes.
+    pub close_confirmed: Cell<bool>,
+    /// Bumped whenever the whole document is replaced (open/new/restore). Async work
+    /// (saves, autosaves, imports) captures it and is ignored if the document changed.
+    pub generation: Cell<u64>,
+    /// A file operation (save/open/new/close prompt) is in progress; others are ignored.
+    pub busy: Cell<bool>,
+    /// A user save is being written (autosave waits).
+    pub saving: Cell<bool>,
+    /// This process wrote or restored the recovery file, so it may overwrite/delete it.
+    pub owns_recovery: Cell<bool>,
     pub config: RefCell<Config>,
     pub keymap: RefCell<Keymap>,
     /// Last pointer position over the widget, in widget coordinates.

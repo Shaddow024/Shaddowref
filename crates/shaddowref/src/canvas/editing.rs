@@ -20,6 +20,7 @@ impl CanvasWidget {
             tracing::error!("board command failed: {e}");
         }
         self.prune_selection();
+        self.update_title();
         self.queue_draw();
     }
 
@@ -32,6 +33,7 @@ impl CanvasWidget {
             Err(e) => tracing::error!("undo failed: {e}"),
         }
         self.prune_selection();
+        self.update_title();
         self.queue_draw();
     }
 
@@ -44,6 +46,7 @@ impl CanvasWidget {
             Err(e) => tracing::error!("redo failed: {e}"),
         }
         self.prune_selection();
+        self.update_title();
         self.queue_draw();
     }
 
@@ -152,6 +155,7 @@ impl CanvasWidget {
     fn add_commands(&self, imgs: &[LoadedImage], positions: Vec<Vec2>) -> (Command, Vec<ItemId>) {
         let imp = self.imp();
         let mut textures = imp.textures.borrow_mut();
+        let mut assets = imp.assets.borrow_mut();
         let mut board = imp.board.borrow_mut();
         let mut cmds = Vec::with_capacity(imgs.len());
         let mut ids = Vec::with_capacity(imgs.len());
@@ -159,6 +163,9 @@ impl CanvasWidget {
             textures
                 .entry(img.asset.clone())
                 .or_insert_with(|| img.texture());
+            assets
+                .entry(img.asset.clone())
+                .or_insert_with(|| img.bytes.clone());
             let id = board.alloc_id();
             ids.push(id);
             cmds.push(Command::AddImage(ImageItem {
@@ -184,14 +191,30 @@ impl CanvasWidget {
         }
     }
 
+    /// Whether async work started at `generation` may still touch this document.
+    fn still_current(&self, generation: u64, what: &str) -> bool {
+        let current = self.imp().generation.get() == generation;
+        if !current {
+            tracing::info!("{what} finished after the board was replaced; dropping it");
+        }
+        current
+    }
+
     /// Add images in a row centered on `center` (world coordinates), as one undo step.
-    pub fn add_images_at(&self, imgs: &[LoadedImage], center: Vec2) {
+    /// `generation`: [`CanvasWidget::generation`] when the import started.
+    pub fn add_images_at(&self, imgs: &[LoadedImage], center: Vec2, generation: u64) {
+        if !self.still_current(generation, "import") {
+            return;
+        }
         let sizes: Vec<Vec2> = imgs.iter().map(LoadedImage::size).collect();
         self.add_images_with(imgs, row_layout(&sizes, center, PLACEMENT_GAP));
     }
 
     /// Add images in a row to the right of the existing content, as one undo step.
-    pub fn append_images(&self, imgs: &[LoadedImage]) {
+    pub fn append_images(&self, imgs: &[LoadedImage], generation: u64) {
+        if !self.still_current(generation, "import") {
+            return;
+        }
         let start = self.imp().board.borrow().next_placement(PLACEMENT_GAP);
         let mut x = start.x;
         let positions = imgs

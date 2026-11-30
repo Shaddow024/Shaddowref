@@ -1,8 +1,9 @@
 //! The infinite canvas widget: renders the board through the camera and handles navigation input.
 
+mod document;
 mod editing;
 mod imp;
-mod input;
+pub(crate) mod input;
 mod leader_menu;
 
 use gtk::glib;
@@ -176,6 +177,10 @@ impl CanvasWidget {
             Action::BringToFront => self.bring_to_front(),
             Action::SendToBack => self.send_to_back(),
             Action::FrameSelection => self.frame_selection(),
+            Action::NewBoard => crate::document::spawn_new(self),
+            Action::OpenBoard => crate::document::spawn_open(self),
+            Action::SaveBoard => crate::document::spawn_save(self, false),
+            Action::SaveBoardAs => crate::document::spawn_save(self, true),
         }
     }
 }

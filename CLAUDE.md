@@ -43,6 +43,11 @@ data/                .desktop, icon, niri-example.kdl, default config
   **`hotkeys.md` is the user-facing list.** Update it whenever a binding or mouse gesture changes; a unit test checks that every default binding appears there.
   New keyboard features should be an `Action` plus a binding, never a hard-coded key match. Pan/zoom-like actions should be
   `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
+- Persistence: `shaddowref_core::format` reads and writes `.shref` files (zip: `board.json` + `images/<blake3>.<ext>`).
+  `History::revision()` / `mark_saved_at()` track dirtiness, and saves snapshot the revision when they start.
+  The app keeps the original bytes of every image in `CanvasWidget.assets` (needed for saving).
+  Autosave only ever writes the recovery file `$XDG_STATE_HOME/shaddowref/recovery.shref`, never the user's file.
+  It is offered for restore on a plain start.
 - Logging: `tracing`. Control it with `RUST_LOG=shaddowref=debug`.
 
 ### Drag-and-drop (the tricky part)
@@ -104,7 +109,7 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M1 canvas: camera, pan/zoom at cursor, render images, frame-all
 - [x] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
 - [x] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
-- [ ] M4 persistence: `.shref` save/load, autosave, open from CLI
+- [x] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [ ] M5 IPC: socket server + `shaddowref-ipc`
 - [ ] M6 MCP bridge: `shaddowref-mcp`
 - [ ] M7 v2: rotate/flip/crop, grayscale, auto-arrange, notes, click-through mode, export PNG

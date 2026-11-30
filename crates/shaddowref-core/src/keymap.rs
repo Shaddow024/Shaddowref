@@ -110,6 +110,10 @@ pub enum Action {
     BringToFront,
     SendToBack,
     FrameSelection,
+    NewBoard,
+    OpenBoard,
+    SaveBoard,
+    SaveBoardAs,
 }
 
 impl Action {
@@ -132,6 +136,10 @@ impl Action {
         Action::BringToFront,
         Action::SendToBack,
         Action::FrameSelection,
+        Action::NewBoard,
+        Action::OpenBoard,
+        Action::SaveBoard,
+        Action::SaveBoardAs,
     ];
 
     /// Short human-readable label, shown in the space menu.
@@ -155,6 +163,10 @@ impl Action {
             Action::BringToFront => "Bring to front",
             Action::SendToBack => "Send to back",
             Action::FrameSelection => "Frame selection",
+            Action::NewBoard => "New board",
+            Action::OpenBoard => "Open board…",
+            Action::SaveBoard => "Save board",
+            Action::SaveBoardAs => "Save board as…",
         }
     }
 
@@ -227,6 +239,8 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("Page_Up", Action::BringToFront),
     ("Page_Down", Action::SendToBack),
     ("shift+f", Action::FrameSelection),
+    ("ctrl+s", Action::SaveBoard),
+    ("ctrl+shift+s", Action::SaveBoardAs),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
@@ -235,6 +249,10 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("p", Action::Paste),
     ("f", Action::FrameAll),
     ("d", Action::DeleteSelection),
+    ("n", Action::NewBoard),
+    ("o", Action::OpenBoard),
+    ("s", Action::SaveBoard),
+    ("shift+s", Action::SaveBoardAs),
 ];
 
 #[derive(Debug, Clone)]
@@ -552,6 +570,10 @@ mod tests {
             "bring-to-front",
             "send-to-back",
             "frame-selection",
+            "new-board",
+            "open-board",
+            "save-board",
+            "save-board-as",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -573,7 +595,24 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f", "d"]);
+        assert_eq!(keys, vec!["a", "p", "f", "d", "n", "o", "s", "shift+s"]);
+    }
+
+    #[test]
+    fn file_bindings() {
+        let km = Keymap::default();
+        let leader = |k: &str| km.resolve_leader(&KeyCombo::parse(k).unwrap());
+        assert_eq!(leader("n"), Some(Action::NewBoard));
+        assert_eq!(leader("o"), Some(Action::OpenBoard));
+        assert_eq!(leader("s"), Some(Action::SaveBoard));
+        assert_eq!(leader("shift+s"), Some(Action::SaveBoardAs));
+        assert_eq!(resolve("ctrl+s"), Some((Action::SaveBoard, Step::Normal)));
+        assert_eq!(
+            resolve("ctrl+shift+s"),
+            Some((Action::SaveBoardAs, Step::Normal))
+        );
+        // Ctrl+O stays coarse zoom-out (guarded generally by default_bindings_do_not_shadow_step_variants).
+        assert_eq!(resolve("ctrl+o"), Some((Action::ZoomOut, Step::Coarse)));
     }
 
     #[test]
@@ -621,9 +660,9 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f", "d"]);
+        assert_eq!(keys, vec!["a", "p", "f", "d", "n", "o", "s", "shift+s"]);
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 5);
+        assert_eq!(km.leader_entries().len(), 9);
     }
 
     #[test]

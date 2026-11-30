@@ -1,3 +1,4 @@
 /target
 *.shref
 .claude/settings.local.json
+.claude/worktrees/

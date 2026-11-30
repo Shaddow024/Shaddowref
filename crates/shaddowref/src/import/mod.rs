@@ -21,6 +21,7 @@ use gtk4 as gtk;
 use payload::Target;
 use shaddowref_core::board::AssetId;
 use shaddowref_core::config::ImportConfig;
+use shaddowref_core::format::AssetBytes;
 use std::time::Duration;
 
 /// Cap for text payloads read from drops / the clipboard.
@@ -29,6 +30,8 @@ const MAX_TEXT_BYTES: usize = 10 * 1024 * 1024;
 /// A decoded image ready to become a texture. Built on a worker thread.
 pub struct LoadedImage {
     pub asset: AssetId,
+    /// Original file bytes (saved into `.shref` boards unchanged).
+    pub bytes: AssetBytes,
     pub decoded: decode::DecodedImage,
 }
 
@@ -39,22 +42,41 @@ impl LoadedImage {
     }
 
     pub fn texture(&self) -> gdk::Texture {
-        let d = &self.decoded;
-        gdk::MemoryTexture::new(
-            d.width as i32,
-            d.height as i32,
-            gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from(&d.rgba),
-            d.width as usize * 4,
-        )
-        .upcast()
+        texture(&self.decoded)
     }
 }
 
-fn decode_bytes(bytes: &[u8], cfg: &ImportConfig) -> anyhow::Result<LoadedImage> {
+/// Upload decoded pixels as a GDK texture, taking ownership of the buffer (no copy).
+pub fn texture_owned(d: decode::DecodedImage) -> gdk::Texture {
+    let (w, h) = (d.width, d.height);
+    gdk::MemoryTexture::new(
+        w as i32,
+        h as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(d.rgba),
+        w as usize * 4,
+    )
+    .upcast()
+}
+
+/// Upload decoded pixels as a GDK texture (copies the buffer).
+pub fn texture(d: &decode::DecodedImage) -> gdk::Texture {
+    gdk::MemoryTexture::new(
+        d.width as i32,
+        d.height as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from(&d.rgba),
+        d.width as usize * 4,
+    )
+    .upcast()
+}
+
+fn decode_bytes(bytes: Vec<u8>, cfg: &ImportConfig) -> anyhow::Result<LoadedImage> {
+    let decoded = decode::decode(&bytes, cfg.max_image_dimension)?;
     Ok(LoadedImage {
-        asset: AssetId::from_bytes(bytes),
-        decoded: decode::decode(bytes, cfg.max_image_dimension)?,
+        asset: AssetId::from_bytes(&bytes),
+        bytes: bytes.into(),
+        decoded,
     })
 }
 
@@ -72,7 +94,7 @@ fn load_target(target: &Target, cfg: &ImportConfig) -> anyhow::Result<LoadedImag
             .to_vec(),
         Target::Data(bytes) => bytes.clone(),
     };
-    decode_bytes(&bytes, cfg)
+    decode_bytes(bytes, cfg)
 }
 
 fn describe(target: &Target) -> String {
@@ -241,7 +263,7 @@ pub async fn resolve(p: Payloads, cfg: &ImportConfig) -> Vec<LoadedImage> {
 
     if let Some((mime, bytes)) = p.image {
         let cfg2 = cfg.clone();
-        match gio::spawn_blocking(move || decode_bytes(&bytes, &cfg2)).await {
+        match gio::spawn_blocking(move || decode_bytes(bytes, &cfg2)).await {
             Ok(Ok(img)) => {
                 tracing::info!("imported raw {mime} data");
                 return vec![img];
@@ -287,12 +309,13 @@ pub fn paste(canvas: &CanvasWidget) {
     let canvas = canvas.clone();
     let at = canvas.screen_to_world(canvas.zoom_anchor());
     let placeholder = canvas.add_placeholder(at);
+    let generation = canvas.generation();
     glib::spawn_future_local(async move {
         let provider = Provider::Clipboard(clipboard);
         let payloads = gather(&provider).await;
         let imgs = resolve(payloads, &cfg).await;
         canvas.remove_placeholder(placeholder);
-        canvas.add_images_at(&imgs, at);
+        canvas.add_images_at(&imgs, at, generation);
     });
 }
 
@@ -313,6 +336,7 @@ pub fn open_dialog(canvas: &CanvasWidget) {
         .build();
     let window = canvas.root().and_downcast::<gtk::Window>();
     let canvas = canvas.clone();
+    let generation = canvas.generation();
     glib::spawn_future_local(async move {
         let files = match dialog.open_multiple_future(window.as_ref()).await {
             Ok(model) => model
@@ -329,7 +353,7 @@ pub fn open_dialog(canvas: &CanvasWidget) {
         let placeholder = canvas.add_placeholder(at);
         let imgs = load_targets(files, &canvas.config().import).await;
         canvas.remove_placeholder(placeholder);
-        canvas.add_images_at(&imgs, at);
+        canvas.add_images_at(&imgs, at, generation);
     });
 }
 
@@ -337,13 +361,14 @@ pub fn open_dialog(canvas: &CanvasWidget) {
 pub fn load_files(canvas: &CanvasWidget, files: Vec<gio::File>) {
     let cfg = canvas.config().import;
     let canvas = canvas.clone();
+    let generation = canvas.generation();
     glib::spawn_future_local(async move {
         let targets = files
             .iter()
             .map(|f| Target::FileUri(f.uri().to_string()))
             .collect();
         let imgs = load_targets(targets, &cfg).await;
-        canvas.append_images(&imgs);
+        canvas.append_images(&imgs, generation);
         if !imgs.is_empty() {
             canvas.frame_all();
         }
