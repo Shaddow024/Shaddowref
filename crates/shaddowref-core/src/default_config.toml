@@ -15,6 +15,9 @@ smooth_scaling = true
 download_timeout_secs = 15
 # Images larger than this (either side, in pixels) are downscaled on import
 max_image_dimension = 16384
+# Folder the "add images" file picker opens in when it has no remembered folder yet
+# (the last folder you picked images from is remembered across restarts). `~` works.
+# default_folder = "~/Pictures"
 
 [autosave]
 enabled = true

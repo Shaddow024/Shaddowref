@@ -9,3 +9,4 @@ pub mod geometry;
 pub mod history;
 pub mod keymap;
 pub mod leader;
+pub mod state;

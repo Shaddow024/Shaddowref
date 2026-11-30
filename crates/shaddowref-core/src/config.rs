@@ -81,6 +81,26 @@ impl Default for CanvasConfig {
 pub struct ImportConfig {
     pub download_timeout_secs: u64,
     pub max_image_dimension: u32,
+    /// Folder the "add images" picker starts in when there is no remembered folder.
+    /// `~` is expanded. See [`ImportConfig::default_folder_path`].
+    pub default_folder: Option<String>,
+}
+
+impl ImportConfig {
+    /// `default_folder` with `~` expanded against `home`.
+    pub fn default_folder_path(&self, home: Option<&OsStr>) -> Option<PathBuf> {
+        self.default_folder.as_deref().map(|f| expand_home(f, home))
+    }
+}
+
+/// Expand a leading `~` or `~/` to `home` (left unchanged if `home` is unknown).
+pub fn expand_home(path: &str, home: Option<&OsStr>) -> PathBuf {
+    let home = home.filter(|h| !h.is_empty());
+    match (path, home) {
+        ("~", Some(h)) => PathBuf::from(h),
+        (p, Some(h)) if p.starts_with("~/") => Path::new(h).join(&p[2..]),
+        (p, _) => PathBuf::from(p),
+    }
 }
 
 impl Default for ImportConfig {
@@ -88,6 +108,7 @@ impl Default for ImportConfig {
         Self {
             download_timeout_secs: 15,
             max_image_dimension: 16384,
+            default_folder: None,
         }
     }
 }
@@ -188,7 +209,11 @@ pub fn recovery_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Op
 }
 
 /// `$XDG_*` if set and absolute, else `$HOME/<fallback>`.
-fn xdg_base(xdg: Option<&OsStr>, home: Option<&OsStr>, fallback: &str) -> Option<PathBuf> {
+pub(crate) fn xdg_base(
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+    fallback: &str,
+) -> Option<PathBuf> {
     xdg.map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
@@ -311,6 +336,29 @@ mod tests {
             fallback
         );
         assert_eq!(recovery_path(None, None), None);
+    }
+
+    #[test]
+    fn expand_home_variants() {
+        let home = Some(OsStr::new("/home/u"));
+        assert_eq!(expand_home("~", home), PathBuf::from("/home/u"));
+        assert_eq!(
+            expand_home("~/Pictures", home),
+            PathBuf::from("/home/u/Pictures")
+        );
+        assert_eq!(expand_home("/abs/dir", home), PathBuf::from("/abs/dir"));
+        assert_eq!(expand_home("~other/x", home), PathBuf::from("~other/x"));
+        assert_eq!(expand_home("~/x", None), PathBuf::from("~/x"));
+    }
+
+    #[test]
+    fn default_folder_is_optional_and_expanded() {
+        assert_eq!(Config::default().import.default_folder, None);
+        let c = Config::from_toml_str("[import]\ndefault_folder = \"~/Refs\"\n").unwrap();
+        assert_eq!(
+            c.import.default_folder_path(Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/Refs"))
+        );
     }
 
     #[test]

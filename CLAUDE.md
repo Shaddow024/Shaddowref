@@ -43,6 +43,8 @@ data/                .desktop, icon, niri-example.kdl, default config
   **`hotkeys.md` is the user-facing list.** Update it whenever a binding or mouse gesture changes; a unit test checks that every default binding appears there.
   New keyboard features should be an `Action` plus a binding, never a hard-coded key match. Pan/zoom-like actions should be
   `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
+- UI state (not config): `shaddowref_core::state::UiState` in `$XDG_STATE_HOME/shaddowref/state.toml`, written by the app
+  (e.g. the last image-picker folder). Config stays read-only; things the app *remembers* go here.
 - Persistence: `shaddowref_core::format` reads and writes `.shref` files (zip: `board.json` + `images/<blake3>.<ext>`).
   `History::revision()` / `mark_saved_at()` track dirtiness, and saves snapshot the revision when they start.
   The app keeps the original bytes of every image in `CanvasWidget.assets` (needed for saving).
