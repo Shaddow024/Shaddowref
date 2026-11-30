@@ -113,6 +113,19 @@ impl Default for ImportConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BoardsConfig {
+    /// Folder the open/save board dialogs start in when there is no remembered folder.
+    pub default_folder: Option<String>,
+}
+
+impl BoardsConfig {
+    pub fn default_folder_path(&self, home: Option<&OsStr>) -> Option<PathBuf> {
+        self.default_folder.as_deref().map(|f| expand_home(f, home))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AutosaveConfig {
@@ -146,6 +159,7 @@ impl Default for IpcConfig {
 pub struct Config {
     pub canvas: CanvasConfig,
     pub import: ImportConfig,
+    pub boards: BoardsConfig,
     pub autosave: AutosaveConfig,
     pub ipc: IpcConfig,
 }
@@ -336,6 +350,16 @@ mod tests {
             fallback
         );
         assert_eq!(recovery_path(None, None), None);
+    }
+
+    #[test]
+    fn boards_default_folder() {
+        let c = Config::from_toml_str("[boards]\ndefault_folder = \"~/Boards\"\n").unwrap();
+        assert_eq!(
+            c.boards.default_folder_path(Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/Boards"))
+        );
+        assert_eq!(Config::default().boards.default_folder, None);
     }
 
     #[test]

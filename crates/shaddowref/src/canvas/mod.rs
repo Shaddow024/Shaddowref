@@ -179,6 +179,7 @@ impl CanvasWidget {
             Action::FrameSelection => self.frame_selection(),
             Action::NewBoard => crate::document::spawn_new(self),
             Action::OpenBoard => crate::document::spawn_open(self),
+            Action::OpenRecent => crate::document::spawn_open_recent(self),
             Action::SaveBoard => crate::document::spawn_save(self, false),
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
         }

@@ -112,6 +112,7 @@ pub enum Action {
     FrameSelection,
     NewBoard,
     OpenBoard,
+    OpenRecent,
     SaveBoard,
     SaveBoardAs,
 }
@@ -138,6 +139,7 @@ impl Action {
         Action::FrameSelection,
         Action::NewBoard,
         Action::OpenBoard,
+        Action::OpenRecent,
         Action::SaveBoard,
         Action::SaveBoardAs,
     ];
@@ -165,6 +167,7 @@ impl Action {
             Action::FrameSelection => "Frame selection",
             Action::NewBoard => "New board",
             Action::OpenBoard => "Open board…",
+            Action::OpenRecent => "Open recent…",
             Action::SaveBoard => "Save board",
             Action::SaveBoardAs => "Save board as…",
         }
@@ -251,6 +254,7 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("d", Action::DeleteSelection),
     ("n", Action::NewBoard),
     ("o", Action::OpenBoard),
+    ("shift+o", Action::OpenRecent),
     ("s", Action::SaveBoard),
     ("shift+s", Action::SaveBoardAs),
 ];
@@ -572,6 +576,7 @@ mod tests {
             "frame-selection",
             "new-board",
             "open-board",
+            "open-recent",
             "save-board",
             "save-board-as",
         ];
@@ -595,7 +600,10 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f", "d", "n", "o", "s", "shift+s"]);
+        assert_eq!(
+            keys,
+            vec!["a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s"]
+        );
     }
 
     #[test]
@@ -604,6 +612,7 @@ mod tests {
         let leader = |k: &str| km.resolve_leader(&KeyCombo::parse(k).unwrap());
         assert_eq!(leader("n"), Some(Action::NewBoard));
         assert_eq!(leader("o"), Some(Action::OpenBoard));
+        assert_eq!(leader("shift+o"), Some(Action::OpenRecent));
         assert_eq!(leader("s"), Some(Action::SaveBoard));
         assert_eq!(leader("shift+s"), Some(Action::SaveBoardAs));
         assert_eq!(resolve("ctrl+s"), Some((Action::SaveBoard, Step::Normal)));
@@ -660,9 +669,12 @@ mod tests {
             .iter()
             .map(|(c, _)| c.to_string())
             .collect();
-        assert_eq!(keys, vec!["a", "p", "f", "d", "n", "o", "s", "shift+s"]);
+        assert_eq!(
+            keys,
+            vec!["a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s"]
+        );
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 9);
+        assert_eq!(km.leader_entries().len(), 10);
     }
 
     #[test]

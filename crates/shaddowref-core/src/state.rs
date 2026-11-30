@@ -13,7 +13,13 @@ use std::path::{Path, PathBuf};
 pub struct UiState {
     /// Folder of the last images added through the file picker.
     pub last_import_dir: Option<PathBuf>,
+    /// Folder of the last board opened or saved through a file dialog.
+    pub last_board_dir: Option<PathBuf>,
+    /// Recently opened/saved boards, most recent first (at most [`MAX_RECENT`]).
+    pub recent_boards: Vec<PathBuf>,
 }
+
+pub const MAX_RECENT: usize = 10;
 
 /// `$XDG_STATE_HOME/shaddowref/state.toml` (default `~/.local/state/...`).
 pub fn state_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
@@ -21,6 +27,13 @@ pub fn state_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Optio
 }
 
 impl UiState {
+    /// Move `path` to the front of the recent list (deduplicated, capped at [`MAX_RECENT`]).
+    pub fn push_recent(&mut self, path: PathBuf) {
+        self.recent_boards.retain(|p| *p != path);
+        self.recent_boards.insert(0, path);
+        self.recent_boards.truncate(MAX_RECENT);
+    }
+
     /// Load; missing or invalid files give the default state (invalid ones are reported in `Err`
     /// only for logging — callers should fall back to `UiState::default()`).
     pub fn load(path: &Path) -> Result<UiState, ConfigError> {
@@ -90,6 +103,8 @@ mod tests {
         let path = dir.join("nested/state.toml");
         let s = UiState {
             last_import_dir: Some(PathBuf::from("/home/u/Pictures/refs")),
+            last_board_dir: Some(PathBuf::from("/home/u/Boards")),
+            recent_boards: vec![PathBuf::from("/home/u/Boards/a.shref")],
         };
         s.save(&path).unwrap();
         assert_eq!(UiState::load(&path).unwrap(), s);
@@ -123,6 +138,34 @@ mod tests {
             UiState::load(&p).unwrap().last_import_dir,
             Some(PathBuf::from("/x"))
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn push_recent_moves_to_front_dedupes_and_caps() {
+        let mut s = UiState::default();
+        s.push_recent("/a.shref".into());
+        s.push_recent("/b.shref".into());
+        s.push_recent("/a.shref".into());
+        assert_eq!(
+            s.recent_boards,
+            vec![PathBuf::from("/a.shref"), PathBuf::from("/b.shref")]
+        );
+        for i in 0..20 {
+            s.push_recent(format!("/{i}.shref").into());
+        }
+        assert_eq!(s.recent_boards.len(), MAX_RECENT);
+        assert_eq!(s.recent_boards[0], PathBuf::from("/19.shref"));
+    }
+
+    #[test]
+    fn old_state_files_without_new_keys_still_load() {
+        let dir = tmp_dir("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("state.toml");
+        std::fs::write(&p, "last_import_dir = \"/x\"\n").unwrap();
+        let s = UiState::load(&p).unwrap();
+        assert!(s.recent_boards.is_empty() && s.last_board_dir.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -56,6 +56,22 @@ fn release_recovery(canvas: &CanvasWidget) {
     }
 }
 
+/// Remember a board that was successfully opened or saved: its folder and the recent list.
+fn remember_board(path: &Path) {
+    let path = path.to_path_buf();
+    crate::ui_state::update(move |s| {
+        s.last_board_dir = path.parent().map(Path::to_path_buf);
+        s.push_recent(path);
+    });
+}
+
+/// Folder the open/save board dialogs start in: remembered, else `[boards] default_folder`.
+async fn board_folder(canvas: &CanvasWidget) -> Option<gio::File> {
+    let home = std::env::var_os("HOME");
+    let configured = canvas.config().boards.default_folder_path(home.as_deref());
+    crate::ui_state::initial_folder(|s| s.last_board_dir.clone(), configured).await
+}
+
 fn shref_filter() -> (gtk::FileFilter, gio::ListStore) {
     let filter = gtk::FileFilter::new();
     filter.set_name(Some("Shaddowref boards"));
@@ -88,6 +104,14 @@ async fn pick_save_path(canvas: &CanvasWidget) -> Option<PathBuf> {
         .file_path()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| format!("Untitled.{EXTENSION}"));
+    // Start next to the current file, else the remembered/configured board folder.
+    let folder = match canvas
+        .file_path()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        Some(dir) => Some(gio::File::for_path(dir)),
+        None => board_folder(canvas).await,
+    };
     let dialog = gtk::FileDialog::builder()
         .title("Save board")
         .modal(true)
@@ -95,6 +119,7 @@ async fn pick_save_path(canvas: &CanvasWidget) -> Option<PathBuf> {
         .filters(&filters)
         .default_filter(&filter)
         .build();
+    dialog.set_initial_folder(folder.as_ref());
     let file = dialog.save_future(window_of(canvas).as_ref()).await.ok()?;
     let mut path = file.path()?;
     if !is_board_file(&path) {
@@ -124,6 +149,7 @@ pub async fn save(canvas: &CanvasWidget, save_as: bool) -> bool {
     match result {
         Ok(Ok(())) => {
             tracing::info!("saved {}", path.display());
+            remember_board(&path);
             if canvas.mark_saved(generation, revision, path) && !canvas.is_dirty() {
                 release_recovery(canvas);
             }
@@ -241,6 +267,9 @@ async fn open_path(canvas: &CanvasWidget, path: PathBuf, recovered: bool) -> boo
             tracing::info!("opened {} ({} images)", path.display(), doc.items.len());
             // The previous board is gone now, so its recovery data is obsolete.
             release_recovery(canvas);
+            if !recovered {
+                remember_board(&path);
+            }
             let file = (!recovered).then_some(path);
             canvas.replace_document(doc, assets, decoded, file, recovered);
             if recovered {
@@ -279,6 +308,7 @@ pub fn spawn_open(canvas: &CanvasWidget) {
             .filters(&filters)
             .default_filter(&filter)
             .build();
+        dialog.set_initial_folder(board_folder(&canvas).await.as_ref());
         let Ok(file) = dialog.open_future(window_of(&canvas).as_ref()).await else {
             return;
         };
@@ -286,6 +316,39 @@ pub fn spawn_open(canvas: &CanvasWidget) {
         if confirm_discard(&canvas).await {
             open_path(&canvas, path, false).await;
         }
+    });
+}
+
+/// Show the recent-boards list; picking one opens it (asking about unsaved changes first).
+pub fn spawn_open_recent(canvas: &CanvasWidget) {
+    let canvas = canvas.clone();
+    glib::spawn_future_local(async move {
+        // Only offer boards that still exist (checked off the UI thread).
+        let recent = gio::spawn_blocking(|| {
+            crate::ui_state::load_blocking()
+                .recent_boards
+                .into_iter()
+                .filter(|p| p.is_file())
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        let Some(window) = window_of(&canvas) else {
+            return;
+        };
+        let weak = canvas.downgrade();
+        crate::recent::show(&window, recent, move |path| {
+            let Some(canvas) = weak.upgrade() else { return };
+            let Some(busy) = canvas.try_busy() else {
+                return;
+            };
+            glib::spawn_future_local(async move {
+                let _busy = busy;
+                if confirm_discard(&canvas).await {
+                    open_path(&canvas, path, false).await;
+                }
+            });
+        });
     });
 }
 

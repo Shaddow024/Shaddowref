@@ -44,6 +44,7 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space d` | Delete selected images | `delete-selection` |
 | `space n` | New (empty) board | `new-board` |
 | `space o` | Open a `.shref` board | `open-board` |
+| `space shift+o` | Open a recent board (arrows/Enter or `1`–`9`, `Escape` closes) | `open-recent` |
 | `space s` | Save board (asks for a file the first time) | `save-board` |
 | `space shift+s` | Save board as… | `save-board-as` |
 

@@ -2,6 +2,8 @@ mod canvas;
 mod config;
 mod document;
 mod import;
+mod recent;
+mod ui_state;
 mod window;
 
 use gtk::prelude::*;

@@ -22,8 +22,7 @@ use payload::Target;
 use shaddowref_core::board::AssetId;
 use shaddowref_core::config::ImportConfig;
 use shaddowref_core::format::AssetBytes;
-use shaddowref_core::state::{UiState, initial_import_folder, state_path};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// Cap for text payloads read from drops / the clipboard.
@@ -336,23 +335,16 @@ pub fn open_dialog(canvas: &CanvasWidget) {
     let home = std::env::var_os("HOME");
     let configured = canvas.config().import.default_folder_path(home.as_deref());
     glib::spawn_future_local(async move {
-        // Start in the remembered folder, else the configured default (read off the UI thread).
-        let initial = gio::spawn_blocking(move || {
-            let remembered = load_ui_state().last_import_dir;
-            initial_import_folder(remembered.as_deref(), configured.as_deref(), Path::is_dir)
-        })
-        .await
-        .ok()
-        .flatten();
+        // Start in the remembered folder, else the configured default.
+        let initial =
+            crate::ui_state::initial_folder(|s| s.last_import_dir.clone(), configured).await;
         let dialog = gtk::FileDialog::builder()
             .title("Import images")
             .modal(true)
             .filters(&filters)
             .default_filter(&filter)
             .build();
-        if let Some(dir) = &initial {
-            dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
-        }
+        dialog.set_initial_folder(initial.as_ref());
         let chosen: Vec<gio::File> = match dialog.open_multiple_future(window.as_ref()).await {
             Ok(model) => model.iter::<gio::File>().filter_map(Result::ok).collect(),
             Err(e) => {
@@ -365,7 +357,7 @@ pub fn open_dialog(canvas: &CanvasWidget) {
             .and_then(|f| f.path())
             .and_then(|p| p.parent().map(Path::to_path_buf))
         {
-            remember_import_dir(dir);
+            crate::ui_state::update(move |s| s.last_import_dir = Some(dir));
         }
         let files = chosen
             .iter()
@@ -376,43 +368,6 @@ pub fn open_dialog(canvas: &CanvasWidget) {
         let imgs = load_targets(files, &canvas.config().import).await;
         canvas.remove_placeholder(placeholder);
         canvas.add_images_at(&imgs, at, generation);
-    });
-}
-
-fn ui_state_path() -> Option<PathBuf> {
-    state_path(
-        std::env::var_os("XDG_STATE_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-}
-
-/// Blocking: read the UI state file (defaults on any problem).
-fn load_ui_state() -> UiState {
-    let Some(path) = ui_state_path() else {
-        return UiState::default();
-    };
-    UiState::load(&path).unwrap_or_else(|e| {
-        tracing::warn!("{}: {e}; ignoring", path.display());
-        UiState::default()
-    })
-}
-
-/// Persist the folder images were last picked from (on a worker thread).
-fn remember_import_dir(dir: PathBuf) {
-    glib::spawn_future_local(async move {
-        let result = gio::spawn_blocking(move || {
-            let path = ui_state_path().ok_or_else(|| std::io::Error::other("no state dir"))?;
-            let mut state = load_ui_state();
-            if state.last_import_dir.as_deref() == Some(&dir) {
-                return Ok(());
-            }
-            state.last_import_dir = Some(dir);
-            state.save(&path)
-        })
-        .await;
-        if let Ok(Err(e)) = result {
-            tracing::warn!("could not remember import folder: {e}");
-        }
     });
 }
 

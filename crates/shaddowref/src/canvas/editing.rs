@@ -183,12 +183,8 @@ impl CanvasWidget {
         if imgs.is_empty() {
             return;
         }
-        let (cmd, ids) = self.add_commands(imgs, positions);
+        let (cmd, _ids) = self.add_commands(imgs, positions);
         self.apply_command(cmd);
-        // Select the new images, unless the user is mid-drag (async imports can land any time).
-        if matches!(*self.imp().drag.borrow(), super::input::Drag::None) {
-            self.set_selection(ids);
-        }
     }
 
     /// Whether async work started at `generation` may still touch this document.

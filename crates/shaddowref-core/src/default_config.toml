@@ -19,6 +19,10 @@ max_image_dimension = 16384
 # (the last folder you picked images from is remembered across restarts). `~` works.
 # default_folder = "~/Pictures"
 
+[boards]
+# Folder the open/save board dialogs open in when they have no remembered folder yet. `~` works.
+# default_folder = "~/Boards"
+
 [autosave]
 enabled = true
 interval_secs = 60
