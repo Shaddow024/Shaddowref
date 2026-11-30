@@ -280,11 +280,13 @@ pub fn paste(canvas: &CanvasWidget) {
     let clipboard = canvas.clipboard();
     let cfg = canvas.config().import;
     let canvas = canvas.clone();
+    let at = canvas.screen_to_world(canvas.zoom_anchor());
+    let placeholder = canvas.add_placeholder(at);
     glib::spawn_future_local(async move {
         let provider = Provider::Clipboard(clipboard);
         let payloads = gather(&provider).await;
         let imgs = resolve(payloads, &cfg).await;
-        let at = canvas.screen_to_world(canvas.zoom_anchor());
+        canvas.remove_placeholder(placeholder);
         canvas.add_images_at(&imgs, at);
     });
 }
@@ -318,8 +320,10 @@ pub fn open_dialog(canvas: &CanvasWidget) {
                 return;
             }
         };
-        let imgs = load_targets(files, &canvas.config().import).await;
         let at = canvas.screen_to_world(canvas.viewport() / 2.0);
+        let placeholder = canvas.add_placeholder(at);
+        let imgs = load_targets(files, &canvas.config().import).await;
+        canvas.remove_placeholder(placeholder);
         canvas.add_images_at(&imgs, at);
     });
 }

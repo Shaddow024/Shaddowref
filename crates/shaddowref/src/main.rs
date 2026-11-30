@@ -34,6 +34,18 @@ fn main() -> glib::ExitCode {
         .flags(flags)
         .build();
 
+    app.connect_startup(|_| {
+        let css = gtk::CssProvider::new();
+        css.load_from_string(include_str!("style.css"));
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+    });
+
     app.connect_activate(|app| {
         window::present(app);
     });

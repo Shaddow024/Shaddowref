@@ -31,14 +31,25 @@ An explicit binding for a modified combo (e.g. `ctrl+h`) takes precedence over t
 | `1`, `KP_1` | Zoom to 100% | `zoom-reset` |
 | `f`, `Home` | Frame all images | `frame-all` |
 
+## Space menu (Helix-style)
+
+Tap `Space` to open the menu in the bottom-right corner, then press a key. `Escape`, an unbound key,
+a click, or `Space` again closes it. Holding `Space` and pressing the key works as a chord without the menu.
+
+| Keys | Action | Action id |
+|---|---|---|
+| `space a` | Add images via file dialog | `import-images` |
+| `space p` | Paste image(s) from clipboard at the pointer | `paste` |
+| `space f` | Frame all images | `frame-all` |
+
 ## Import
 
 | Keys | Action | Action id |
 |---|---|---|
 | `ctrl+v` | Paste image(s) from clipboard at the pointer | `paste` |
-| `ctrl+shift+i` | Import images via file dialog | `import-images` |
 
 Drag-and-drop works from file managers and browsers (also Flatpak-sandboxed ones); images land centered on the drop point.
+A grey placeholder shows where images will appear while they load or download.
 
 Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwise at the window center.
 
@@ -48,6 +59,6 @@ Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwi
 |---|---|
 | Mouse wheel | Zoom at cursor |
 | Middle-drag | Pan |
-| `Space` + left-drag | Pan |
+| `Space` + left-drag | Pan (does not open the space menu) |
 | Touchpad two-finger scroll | Pan |
 | Touchpad pinch, or `Ctrl` + two-finger scroll | Zoom at cursor |

@@ -3,6 +3,7 @@
 //! - Mouse wheel: zoom at cursor
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
 //! - Middle-drag, or Space + left-drag: pan
+//! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
@@ -10,7 +11,8 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use shaddowref_core::geometry::Vec2;
-use shaddowref_core::keymap::{KeyCombo, Modifiers};
+use shaddowref_core::keymap::{KeyCombo, Modifiers, Step};
+use shaddowref_core::leader::Outcome;
 
 /// Zoom sensitivity for smooth (touchpad) Ctrl+scroll, per scrolled pixel.
 const SMOOTH_ZOOM_PER_PX: f64 = 0.01;
@@ -72,11 +74,15 @@ fn install_pan_drag(canvas: &CanvasWidget) {
     let w = canvas.downgrade();
     drag.connect_drag_begin(move |g, _, _| {
         let Some(c) = w.upgrade() else { return };
+        let mut leader = c.imp().leader.get();
         let is_pan = match g.current_button() {
             gdk::BUTTON_MIDDLE => true,
-            gdk::BUTTON_PRIMARY => c.imp().space_held.get(),
+            gdk::BUTTON_PRIMARY => leader.is_held(),
             _ => false,
         };
+        // Any click closes the space menu; Space+drag must not open it on release.
+        leader.pointer_used();
+        c.set_leader(leader);
         if !is_pan {
             g.set_state(gtk::EventSequenceState::Denied);
             return;
@@ -97,7 +103,7 @@ fn install_pan_drag(canvas: &CanvasWidget) {
     let w = canvas.downgrade();
     drag.connect_drag_end(move |_, _, _| {
         if let Some(c) = w.upgrade() {
-            let cursor = if c.imp().space_held.get() {
+            let cursor = if c.imp().leader.get().is_held() {
                 Some("grab")
             } else {
                 None
@@ -159,24 +165,35 @@ fn install_keys(canvas: &CanvasWidget) {
         let Some(c) = w.upgrade() else {
             return glib::Propagation::Proceed;
         };
-        // Space is a hold-modifier for panning, not a keymap action.
-        if key == gdk::Key::space {
-            if !c.imp().space_held.replace(true) {
-                c.set_cursor_from_name(Some("grab"));
-            }
-            return glib::Propagation::Stop;
-        }
         let combo = key_combo(ctrl, key, state);
-        let resolved = c.imp().keymap.borrow().resolve(&combo);
-        match resolved {
-            Some((action, step)) => {
-                tracing::trace!(?combo, ?action, ?step, "key action");
-                c.run_action(action, step);
+        let mut leader = c.imp().leader.get();
+        let outcome = if key == gdk::Key::space && combo.mods == Modifiers::default() {
+            leader.space_pressed()
+        } else {
+            leader.key_pressed(&combo, &c.imp().keymap.borrow())
+        };
+        c.set_leader(leader);
+
+        match outcome {
+            Outcome::Run(action) => {
+                tracing::trace!(?combo, ?action, "space menu action");
+                c.run_action(action, Step::Normal);
                 glib::Propagation::Stop
             }
-            None => {
-                tracing::trace!(?combo, "unbound key");
-                glib::Propagation::Proceed
+            Outcome::Consumed => glib::Propagation::Stop,
+            Outcome::Ignored => {
+                let resolved = c.imp().keymap.borrow().resolve(&combo);
+                match resolved {
+                    Some((action, step)) => {
+                        tracing::trace!(?combo, ?action, ?step, "key action");
+                        c.run_action(action, step);
+                        glib::Propagation::Stop
+                    }
+                    None => {
+                        tracing::trace!(?combo, "unbound key");
+                        glib::Propagation::Proceed
+                    }
+                }
             }
         }
     });
@@ -185,8 +202,9 @@ fn install_keys(canvas: &CanvasWidget) {
         if key == gdk::Key::space
             && let Some(c) = w.upgrade()
         {
-            c.imp().space_held.set(false);
-            c.set_cursor_from_name(None);
+            let mut leader = c.imp().leader.get();
+            leader.space_released();
+            c.set_leader(leader);
         }
     });
     canvas.add_controller(keys);

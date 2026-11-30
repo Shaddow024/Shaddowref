@@ -1,0 +1,23 @@
+/* Shaddowref UI chrome. The canvas itself is drawn in code. */
+
+.leader-menu {
+  background-color: rgba(28, 28, 30, 0.96);
+  color: #d8d8d8;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 16px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.leader-menu .title {
+  font-weight: bold;
+  color: #ffffff;
+  margin-bottom: 6px;
+}
+
+.leader-menu .key {
+  font-family: monospace;
+  font-weight: bold;
+  color: #e5b567;
+}

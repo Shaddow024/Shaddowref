@@ -4,8 +4,9 @@ use gtk4 as gtk;
 use shaddowref_core::board::{AssetId, Board};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::{Color, Config};
-use shaddowref_core::geometry::Vec2;
+use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::Keymap;
+use shaddowref_core::leader::Leader;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -21,7 +22,12 @@ pub struct CanvasWidget {
     pub keymap: RefCell<Keymap>,
     /// Last pointer position over the widget, in widget coordinates.
     pub pointer: Cell<Option<Vec2>>,
-    pub space_held: Cell<bool>,
+    pub leader: Cell<Leader>,
+    /// The space-menu panel (child widget, bottom-right).
+    pub menu: RefCell<Option<gtk::Widget>>,
+    /// Grey boxes marking where in-flight imports will land (world rects). Transient UI state.
+    pub placeholders: RefCell<Vec<(u64, Rect)>>,
+    pub next_placeholder: Cell<u64>,
     /// Drag offset already applied during the current pan gesture.
     pub drag_applied: Cell<Vec2>,
     /// Scale already applied during the current pinch gesture.
@@ -55,6 +61,16 @@ impl ObjectImpl for CanvasWidget {
         obj.set_overflow(gtk::Overflow::Hidden);
         super::input::install(&obj);
         crate::import::dnd::install(&obj);
+
+        let menu = super::leader_menu::build(self.keymap.borrow().leader_entries());
+        menu.set_parent(&*obj);
+        self.menu.replace(Some(menu));
+    }
+
+    fn dispose(&self) {
+        if let Some(menu) = self.menu.take() {
+            menu.unparent();
+        }
     }
 }
 
@@ -70,6 +86,16 @@ fn rgba(c: Color) -> gdk::RGBA {
 impl WidgetImpl for CanvasWidget {
     fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
         self.parent_size_allocate(width, height, baseline);
+        // Pin the space menu to the bottom-right corner at its natural size.
+        if let Some(menu) = self.menu.borrow().as_ref()
+            && menu.should_layout()
+        {
+            let (_, nat_w, _, _) = menu.measure(gtk::Orientation::Horizontal, -1);
+            let w = nat_w.min(width);
+            let (_, nat_h, _, _) = menu.measure(gtk::Orientation::Vertical, w);
+            let h = nat_h.min(height);
+            menu.size_allocate(&gtk::Allocation::new(width - w, height - h, w, h), -1);
+        }
         if self.pending_frame.get() && width > 0 && height > 0 {
             self.obj().frame_all();
         }
@@ -109,6 +135,19 @@ impl WidgetImpl for CanvasWidget {
             }
         }
 
+        let placeholder_fill = gdk::RGBA::new(0.35, 0.35, 0.35, 0.85);
+        let placeholder_edge = gdk::RGBA::new(0.55, 0.55, 0.55, 0.9);
+        for (_, r) in self.placeholders.borrow().iter() {
+            let tl = camera.world_to_screen(r.min);
+            let size = camera.world_to_screen(r.max) - tl;
+            let rect = graphene::Rect::new(tl.x as f32, tl.y as f32, size.x as f32, size.y as f32);
+            let rounded = gsk::RoundedRect::from_rect(rect, 6.0);
+            snapshot.push_rounded_clip(&rounded);
+            snapshot.append_color(&placeholder_fill, &rect);
+            snapshot.pop();
+            snapshot.append_border(&rounded, &[1.5; 4], &[placeholder_edge; 4]);
+        }
+
         if self.drop_hover.get() {
             let bounds = graphene::Rect::new(0.0, 0.0, viewport.x as f32, viewport.y as f32);
             let accent = gdk::RGBA::new(0.35, 0.6, 1.0, 0.8);
@@ -117,6 +156,10 @@ impl WidgetImpl for CanvasWidget {
                 &[DROP_BORDER_WIDTH; 4],
                 &[accent; 4],
             );
+        }
+
+        if let Some(menu) = self.menu.borrow().as_ref() {
+            obj.snapshot_child(menu, snapshot);
         }
     }
 }

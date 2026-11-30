@@ -72,6 +72,23 @@ impl KeyCombo {
     }
 }
 
+impl std::fmt::Display for KeyCombo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let m = self.mods;
+        for (on, name) in [
+            (m.ctrl, "ctrl"),
+            (m.alt, "alt"),
+            (m.super_, "super"),
+            (m.shift, "shift"),
+        ] {
+            if on {
+                write!(f, "{name}+")?;
+            }
+        }
+        f.write_str(&self.key)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -88,6 +105,35 @@ pub enum Action {
 }
 
 impl Action {
+    pub const ALL: &[Action] = &[
+        Action::PanLeft,
+        Action::PanDown,
+        Action::PanUp,
+        Action::PanRight,
+        Action::ZoomIn,
+        Action::ZoomOut,
+        Action::ZoomReset,
+        Action::FrameAll,
+        Action::Paste,
+        Action::ImportImages,
+    ];
+
+    /// Short human-readable label, shown in the space menu.
+    pub fn description(self) -> &'static str {
+        match self {
+            Action::PanLeft => "Pan left",
+            Action::PanDown => "Pan down",
+            Action::PanUp => "Pan up",
+            Action::PanRight => "Pan right",
+            Action::ZoomIn => "Zoom in",
+            Action::ZoomOut => "Zoom out",
+            Action::ZoomReset => "Zoom to 100%",
+            Action::FrameAll => "Frame all",
+            Action::Paste => "Paste",
+            Action::ImportImages => "Add images…",
+        }
+    }
+
     /// Scalable actions take a [`Step`]: Shift makes them finer, Ctrl coarser.
     pub fn is_scalable(self) -> bool {
         use Action::*;
@@ -144,18 +190,46 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("f", Action::FrameAll),
     ("Home", Action::FrameAll),
     ("ctrl+v", Action::Paste),
-    ("ctrl+shift+i", Action::ImportImages),
+];
+
+/// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
+pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
+    ("a", Action::ImportImages),
+    ("p", Action::Paste),
+    ("f", Action::FrameAll),
 ];
 
 #[derive(Debug, Clone)]
 pub struct Keymap {
     bindings: HashMap<KeyCombo, Action>,
+    /// Space-menu bindings, in display order.
+    leader: Vec<(KeyCombo, Action)>,
 }
 
 impl Keymap {
     /// Bind `combo` to `action`, replacing any previous binding of that combo.
     pub fn bind(&mut self, combo: KeyCombo, action: Action) {
         self.bindings.insert(combo, action);
+    }
+
+    /// Bind a space-menu key, replacing an existing binding of that key in place.
+    pub fn bind_leader(&mut self, combo: KeyCombo, action: Action) {
+        match self.leader.iter_mut().find(|(c, _)| *c == combo) {
+            Some(entry) => entry.1 = action,
+            None => self.leader.push((combo, action)),
+        }
+    }
+
+    pub fn resolve_leader(&self, combo: &KeyCombo) -> Option<Action> {
+        self.leader
+            .iter()
+            .find(|(c, _)| c == combo)
+            .map(|(_, a)| *a)
+    }
+
+    /// Space-menu entries in display order.
+    pub fn leader_entries(&self) -> &[(KeyCombo, Action)] {
+        &self.leader
     }
 
     /// Exact binding lookup, without the step-modifier rule.
@@ -190,11 +264,16 @@ impl Default for Keymap {
     fn default() -> Self {
         let mut km = Keymap {
             bindings: HashMap::new(),
+            leader: Vec::new(),
         };
         for (spec, action) in DEFAULT_BINDINGS {
             // Guarded by the `all_default_bindings_parse_and_are_unique` test.
             let combo = KeyCombo::parse(spec).expect("default binding parses");
             km.bind(combo, *action);
+        }
+        for (spec, action) in DEFAULT_LEADER_BINDINGS {
+            let combo = KeyCombo::parse(spec).expect("default leader binding parses");
+            km.bind_leader(combo, *action);
         }
         km
     }
@@ -400,6 +479,93 @@ mod tests {
     fn action_names_are_kebab_case() {
         let a: Action = serde_json::from_str("\"zoom-reset\"").unwrap();
         assert_eq!(a, Action::ZoomReset);
+    }
+
+    #[test]
+    fn every_action_has_a_description_and_is_listed() {
+        for a in Action::ALL {
+            assert!(!a.description().is_empty(), "{a:?}");
+        }
+        // Guard against forgetting to add new variants to ALL.
+        let names = [
+            "pan-left",
+            "pan-down",
+            "pan-up",
+            "pan-right",
+            "zoom-in",
+            "zoom-out",
+            "zoom-reset",
+            "frame-all",
+            "paste",
+            "import-images",
+        ];
+        assert_eq!(Action::ALL.len(), names.len());
+    }
+
+    #[test]
+    fn leader_defaults_resolve_in_order() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.resolve_leader(&KeyCombo::parse("a").unwrap()),
+            Some(Action::ImportImages)
+        );
+        assert_eq!(km.resolve_leader(&KeyCombo::parse("z").unwrap()), None);
+        let keys: Vec<String> = km
+            .leader_entries()
+            .iter()
+            .map(|(c, _)| c.to_string())
+            .collect();
+        assert_eq!(keys, vec!["a", "p", "f"]);
+    }
+
+    #[test]
+    fn leader_bindings_are_exact_no_step_rule() {
+        let km = Keymap::default();
+        assert_eq!(
+            km.resolve_leader(&KeyCombo::parse("shift+a").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn bind_leader_replaces_in_place() {
+        let mut km = Keymap::default();
+        km.bind_leader(KeyCombo::parse("p").unwrap(), Action::ZoomReset);
+        assert_eq!(
+            km.resolve_leader(&KeyCombo::parse("p").unwrap()),
+            Some(Action::ZoomReset)
+        );
+        let keys: Vec<String> = km
+            .leader_entries()
+            .iter()
+            .map(|(c, _)| c.to_string())
+            .collect();
+        assert_eq!(keys, vec!["a", "p", "f"]);
+        km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
+        assert_eq!(km.leader_entries().len(), 4);
+    }
+
+    #[test]
+    fn key_combo_display_roundtrips() {
+        for spec in ["a", "shift+h", "ctrl+alt+super+shift+home"] {
+            let c = KeyCombo::parse(spec).unwrap();
+            assert_eq!(KeyCombo::parse(&c.to_string()).unwrap(), c, "{spec}");
+        }
+        assert_eq!(
+            KeyCombo::parse("Ctrl+Shift+H").unwrap().to_string(),
+            "ctrl+shift+h"
+        );
+    }
+
+    #[test]
+    fn hotkeys_md_documents_every_leader_binding() {
+        let doc = include_str!("../../../hotkeys.md");
+        for (spec, _) in DEFAULT_LEADER_BINDINGS {
+            assert!(
+                doc.contains(&format!("`space {spec}`")),
+                "hotkeys.md is missing `space {spec}`"
+            );
+        }
     }
 
     #[test]

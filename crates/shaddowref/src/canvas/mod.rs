@@ -2,6 +2,7 @@
 
 mod imp;
 mod input;
+mod leader_menu;
 
 use crate::import::LoadedImage;
 use gtk::glib;
@@ -10,13 +11,16 @@ use gtk::subclass::prelude::*;
 use gtk4 as gtk;
 use shaddowref_core::board::{Command, ImageItem, row_layout};
 use shaddowref_core::config::Config;
-use shaddowref_core::geometry::Vec2;
+use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, Step};
+use shaddowref_core::leader::Leader;
 
 /// Gap between images placed side by side on import (world units).
 const PLACEMENT_GAP: f64 = 20.0;
 /// Screen-space margin around content for "frame all" (pixels).
 const FRAME_MARGIN: f64 = 40.0;
+/// On-screen size of a loading placeholder (pixels).
+const PLACEHOLDER_SIZE: Vec2 = Vec2::new(240.0, 160.0);
 
 glib::wrapper! {
     pub struct CanvasWidget(ObjectSubclass<imp::CanvasWidget>)
@@ -97,6 +101,38 @@ impl CanvasWidget {
 
     pub fn screen_to_world(&self, p: Vec2) -> Vec2 {
         self.imp().camera.borrow().screen_to_world(p)
+    }
+
+    /// Update the space-menu state: shows/hides the panel and the grab cursor.
+    pub fn set_leader(&self, leader: Leader) {
+        let old = self.imp().leader.replace(leader);
+        if let Some(menu) = self.imp().menu.borrow().as_ref() {
+            menu.set_visible(leader.is_open());
+        }
+        if old.is_held() != leader.is_held() {
+            self.set_cursor_from_name(leader.is_held().then_some("grab"));
+        }
+    }
+
+    /// Show a grey placeholder centered on `center` (world) until [`Self::remove_placeholder`].
+    /// It has a constant on-screen size at the current zoom.
+    pub fn add_placeholder(&self, center: Vec2) -> u64 {
+        let imp = self.imp();
+        let size = PLACEHOLDER_SIZE / imp.camera.borrow().zoom();
+        let rect = Rect::from_origin_size(center - size / 2.0, size);
+        let id = imp.next_placeholder.get();
+        imp.next_placeholder.set(id + 1);
+        imp.placeholders.borrow_mut().push((id, rect));
+        self.queue_draw();
+        id
+    }
+
+    pub fn remove_placeholder(&self, id: u64) {
+        self.imp()
+            .placeholders
+            .borrow_mut()
+            .retain(|(i, _)| *i != id);
+        self.queue_draw();
     }
 
     /// Highlight the canvas while a drag hovers over it.
