@@ -22,6 +22,8 @@ const FORMAT_MARKER: &str = "shaddowref";
 const BOARD_JSON: &str = "board.json";
 /// Refuse to inflate a `board.json` larger than this (zip bomb guard).
 const MAX_BOARD_JSON: u64 = 256 * 1024 * 1024;
+/// Refuse to read an image entry larger than this (zip bomb guard).
+pub const MAX_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 
 pub type AssetBytes = Arc<[u8]>;
 
@@ -57,6 +59,8 @@ pub enum FormatError {
     CorruptAsset(AssetId),
     #[error("invalid board: {0}")]
     InvalidBoard(#[from] crate::board::BoardError),
+    #[error("{0} is too large")]
+    TooLarge(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -163,6 +167,14 @@ pub fn write_shref<W: Write + Seek>(
 pub fn read_shref<R: Read + Seek>(
     r: R,
 ) -> Result<(Document, HashMap<AssetId, AssetBytes>), FormatError> {
+    read_shref_with_limit(r, MAX_IMAGE_BYTES)
+}
+
+/// [`read_shref`] with an injectable per-image size cap.
+fn read_shref_with_limit<R: Read + Seek>(
+    r: R,
+    max_image_bytes: u64,
+) -> Result<(Document, HashMap<AssetId, AssetBytes>), FormatError> {
     let mut zip = ZipArchive::new(r)?;
 
     let mut json = Vec::new();
@@ -201,7 +213,17 @@ pub fn read_shref<R: Read + Seek>(
             .ok_or_else(|| FormatError::MissingAsset(id.clone()))?;
         let mut bytes = Vec::new();
         match zip.by_name(&entry.file) {
-            Ok(mut f) => f.read_to_end(&mut bytes)?,
+            Ok(f) => {
+                if f.size() > max_image_bytes {
+                    return Err(FormatError::TooLarge(entry.file.clone()));
+                }
+                // The declared size may lie: never read more than the cap (+1 to detect overflow).
+                f.take(max_image_bytes.saturating_add(1))
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > max_image_bytes {
+                    return Err(FormatError::TooLarge(entry.file.clone()));
+                }
+            }
             Err(zip::result::ZipError::FileNotFound) => {
                 return Err(FormatError::MissingAsset(id.clone()));
             }
@@ -230,23 +252,24 @@ pub fn save_atomic(
 ) -> Result<(), FormatError> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file path"))?;
+    if path.file_name().is_none() {
+        return Err(
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file path").into(),
+        );
+    }
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
     fs::create_dir_all(&dir)?;
 
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(file_name);
-    tmp_name.push(format!(
-        ".{}-{}.tmp",
+    // Short name independent of the target's, so long target names can't exceed NAME_MAX.
+    // Same directory as the target so the rename stays atomic.
+    let tmp = dir.join(format!(
+        ".shaddowref-{}-{}.tmp",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let tmp = dir.join(tmp_name);
 
     let result = (|| -> Result<(), FormatError> {
         let file = fs::OpenOptions::new()
@@ -662,6 +685,101 @@ mod tests {
         ));
     }
 
+    /// Archive with one item whose image entry holds `data` (stored, or deflated if `deflate`).
+    fn single_image_zip(data: &[u8], deflate: bool) -> (Vec<u8>, String) {
+        let it = ImageItem {
+            asset: AssetId::from_bytes(data),
+            ..item(0, PNG, (0.0, 0.0), 1.0)
+        };
+        let id = it.asset.clone();
+        let file = format!("images/{id}.png");
+        let json = manifest_json(1, &[it], &[(&id, &file)]);
+        let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file(BOARD_JSON, SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(&json).unwrap();
+        let method = if deflate {
+            CompressionMethod::Deflated
+        } else {
+            CompressionMethod::Stored
+        };
+        z.start_file(
+            file.as_str(),
+            SimpleFileOptions::default().compression_method(method),
+        )
+        .unwrap();
+        z.write_all(data).unwrap();
+        (z.finish().unwrap().into_inner(), file)
+    }
+
+    #[test]
+    fn oversized_image_entry_is_rejected() {
+        let data = vec![0u8; 101];
+        for deflate in [false, true] {
+            let (bytes, file) = single_image_zip(&data, deflate);
+            match read_shref_with_limit(Cursor::new(bytes), 100) {
+                Err(FormatError::TooLarge(name)) => assert_eq!(name, file),
+                other => panic!("expected TooLarge, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn image_entry_at_limit_is_accepted() {
+        let data = vec![7u8; 100];
+        for deflate in [false, true] {
+            let (bytes, _) = single_image_zip(&data, deflate);
+            let (_, assets) = read_shref_with_limit(Cursor::new(bytes), 100).unwrap();
+            assert_eq!(&*assets[&AssetId::from_bytes(&data)], &data[..]);
+        }
+    }
+
+    #[test]
+    fn image_size_cap_is_512_mib() {
+        assert_eq!(MAX_IMAGE_BYTES, 512 * 1024 * 1024);
+    }
+
+    #[test]
+    fn invalid_geometry_in_board_json_is_rejected() {
+        let id = AssetId::from_bytes(PNG);
+        let file = format!("images/{id}.png");
+        let base = item(4, PNG, (0.0, 0.0), 1.0);
+        let mut cases = Vec::new();
+        for scale in [0.0, -1.0] {
+            cases.push(ImageItem {
+                scale,
+                ..base.clone()
+            });
+        }
+        for size in [Vec2::new(0.0, 10.0), Vec2::new(10.0, -3.0)] {
+            cases.push(ImageItem {
+                size,
+                ..base.clone()
+            });
+        }
+        for it in cases {
+            let json = manifest_json(1, std::slice::from_ref(&it), &[(&id, &file)]);
+            assert!(
+                matches!(
+                    read_vec(raw_zip(&[(BOARD_JSON, &json), (&file, PNG)])),
+                    Err(FormatError::InvalidBoard(BoardError::InvalidGeometry(
+                        ItemId(4)
+                    )))
+                ),
+                "{it:?} should be rejected"
+            );
+        }
+        // Huge but finite values are valid geometry.
+        let it = ImageItem {
+            position: Vec2::new(-1e300, 1e300),
+            scale: 1e300,
+            ..base.clone()
+        };
+        let json = manifest_json(1, std::slice::from_ref(&it), &[(&id, &file)]);
+        let (doc, _) = read_vec(raw_zip(&[(BOARD_JSON, &json), (&file, PNG)])).unwrap();
+        assert_eq!(doc.items, vec![it]);
+    }
+
     #[test]
     fn read_returns_only_referenced_assets() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
@@ -738,6 +856,26 @@ mod tests {
         ));
         assert_eq!(fs::read(&path).unwrap(), b"old contents");
         assert_eq!(dir_entries(&dir), vec!["board.shref"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_atomic_handles_long_file_names() {
+        let dir = temp_dir("longname");
+        let name = format!("{}.shref", "x".repeat(250 - ".shref".len()));
+        assert_eq!(name.len(), 250);
+        let path = dir.join(&name);
+        // Skip if the test filesystem cannot hold the final name itself.
+        if fs::write(&path, b"probe").is_err() {
+            eprintln!("skipping: filesystem rejects a {}-byte name", name.len());
+            fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        fs::remove_file(&path).unwrap();
+        let (doc, assets) = sample();
+        save_atomic(&path, &doc, &assets).unwrap();
+        assert_eq!(load(&path).unwrap().0, doc);
+        assert_eq!(dir_entries(&dir), vec![name]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

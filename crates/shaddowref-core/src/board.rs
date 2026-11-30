@@ -84,6 +84,8 @@ pub enum BoardError {
     UnknownId(ItemId),
     #[error("reorder is not a permutation of the current items")]
     InvalidOrder,
+    #[error("item {0:?} has invalid geometry")]
+    InvalidGeometry(ItemId),
 }
 
 /// Items in z-order: later items are drawn on top.
@@ -98,11 +100,21 @@ impl Board {
         Self::default()
     }
 
-    /// Board with exactly these items in this z-order. Fails on duplicate ids.
+    /// Board with exactly these items in this z-order. Fails on duplicate ids and on
+    /// invalid geometry (non-finite position, or size/scale not finite and positive).
     /// `next_id` is one past the largest id (0 if empty).
     pub fn from_items(items: Vec<ImageItem>) -> Result<Board, BoardError> {
+        let positive = |v: f64| v.is_finite() && v > 0.0;
         let mut seen = HashSet::with_capacity(items.len());
         for it in &items {
+            let valid = it.position.x.is_finite()
+                && it.position.y.is_finite()
+                && positive(it.size.x)
+                && positive(it.size.y)
+                && positive(it.scale);
+            if !valid {
+                return Err(BoardError::InvalidGeometry(it.id));
+            }
             if !seen.insert(it.id) {
                 return Err(BoardError::DuplicateId(it.id));
             }
@@ -705,6 +717,52 @@ mod tests {
             Board::from_items(vec![a.clone(), c]),
             Err(BoardError::DuplicateId(a.id))
         );
+    }
+
+    #[test]
+    fn from_items_rejects_invalid_geometry() {
+        let mut scratch = Board::new();
+        let good = item(&mut scratch, (0.0, 0.0), (10.0, 10.0));
+        let bad_values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        let mut cases: Vec<ImageItem> = Vec::new();
+        for v in bad_values {
+            let mut it = good.clone();
+            it.position.x = v;
+            cases.push(it);
+            let mut it = good.clone();
+            it.position.y = v;
+            cases.push(it);
+        }
+        for v in bad_values.into_iter().chain([0.0, -0.0, -1.0]) {
+            let mut it = good.clone();
+            it.size.x = v;
+            cases.push(it);
+            let mut it = good.clone();
+            it.size.y = v;
+            cases.push(it);
+            let mut it = good.clone();
+            it.scale = v;
+            cases.push(it);
+        }
+        for bad in cases {
+            let mut ok = good.clone();
+            ok.id = ItemId(100);
+            assert_eq!(
+                Board::from_items(vec![ok, bad.clone()]),
+                Err(BoardError::InvalidGeometry(bad.id)),
+                "{bad:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn from_items_accepts_extreme_but_valid_geometry() {
+        let mut scratch = Board::new();
+        let mut it = item(&mut scratch, (-1e300, 1e300), (1e-300, 1e300));
+        it.scale = 1e-300;
+        assert!(Board::from_items(vec![it.clone()]).is_ok());
+        it.scale = 1e300;
+        assert!(Board::from_items(vec![it]).is_ok());
     }
 
     #[test]
