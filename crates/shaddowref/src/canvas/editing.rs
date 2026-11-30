@@ -50,6 +50,28 @@ impl CanvasWidget {
         self.queue_draw();
     }
 
+    // ---- read access for features (crate::features::*) ----
+
+    /// All items, bottom to top (a copy).
+    pub fn items(&self) -> Vec<ImageItem> {
+        self.imp().board.borrow().items().to_vec()
+    }
+
+    pub fn item(&self, id: ItemId) -> Option<ImageItem> {
+        self.imp().board.borrow().item(id).cloned()
+    }
+
+    /// Decoded textures by asset (cheap: textures are reference-counted).
+    pub fn textures(
+        &self,
+    ) -> std::collections::HashMap<shaddowref_core::board::AssetId, gtk::gdk::Texture> {
+        self.imp().textures.borrow().clone()
+    }
+
+    pub fn camera(&self) -> shaddowref_core::camera::Camera {
+        *self.imp().camera.borrow()
+    }
+
     // ---- selection ----
 
     pub fn selection(&self) -> Vec<ItemId> {
