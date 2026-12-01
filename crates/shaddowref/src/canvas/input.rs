@@ -668,6 +668,11 @@ fn install_keys(canvas: &CanvasWidget) {
             refresh_move_preview(&c, true);
             return glib::Propagation::Stop;
         }
+        // No other shortcuts mid-move (Ctrl is held for snapping, so ctrl+z/v/… would otherwise
+        // change the board under the move preview).
+        if moving {
+            return glib::Propagation::Stop;
+        }
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();
         if !leader.is_open() && key == gdk::Key::Escape && arrows::tool_active(&c) {

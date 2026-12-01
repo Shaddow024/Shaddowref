@@ -5,10 +5,11 @@
 //!
 //! - An unmodified image: a file (`text/uri-list`, and the Flatpak file-transfer portal via
 //!   `gdk::FileList`) with the original bytes, those bytes as `image/<type>`, and the texture.
-//!   The file is `$XDG_RUNTIME_DIR/shaddowref-drag/<blake3>.<ext>`, written synchronously
-//!   when the drag starts (the content must exist before the drag does). That's a copy of
-//!   bytes already in memory to tmpfs, and it's skipped if the file already exists. The
-//!   files are left there: they're deduplicated by hash, some targets (e.g. browser uploads)
+//!   The file is `$XDG_RUNTIME_DIR/shaddowref-drag/<blake3>.<ext>`. It is written on a worker
+//!   thread as soon as Alt is pressed on the image; if that hasn't finished when the drag
+//!   starts, small files (≤ `SYNC_WRITE_MAX` bytes, a quick copy to tmpfs) are written right
+//!   away and larger ones are offered as bytes/texture only (no file) for this drag. Without
+//!   `$XDG_RUNTIME_DIR` no file is offered at all (never litter real disk). The files are left there: they're deduplicated by hash, some targets (e.g. browser uploads)
 //!   read the file lazily after the drop, and `$XDG_RUNTIME_DIR` is cleared at logout.
 //! - A cropped/rotated/flipped/grayscale image: only the rendered texture (GDK serializes it
 //!   to `image/png` etc. on demand, off the UI thread). No file: writing one would mean
@@ -19,7 +20,7 @@
 
 use crate::canvas::CanvasWidget;
 use crate::canvas::render::draw_item;
-use gtk::{gdk, gio, glib, graphene, gsk, prelude::*};
+use gtk::{gdk, gio, graphene, gsk, prelude::*};
 use gtk4 as gtk;
 use shaddowref_core::board::{AssetId, Item};
 use shaddowref_core::camera::Camera;
@@ -32,6 +33,9 @@ use std::rc::Rc;
 
 /// Longest side of the drag icon (pixels).
 const ICON_PX: f64 = 160.0;
+
+/// Largest original written synchronously when a drag starts before the background write is done.
+const SYNC_WRITE_MAX: usize = 4 * 1024 * 1024;
 
 /// The image at screen point `p`, if the topmost element there is an image.
 pub fn image_at(canvas: &CanvasWidget, p: Vec2) -> Option<Item> {
@@ -50,11 +54,27 @@ pub fn install(canvas: &CanvasWidget) {
     // Alt has to be held at the press; `prepare` runs later, once the pointer has moved.
     let alt_at_press = Rc::new(Cell::new(false));
     let alt = alt_at_press.clone();
-    source.connect_begin(move |g, _| {
-        alt.set(
-            g.current_event_state()
-                .contains(gdk::ModifierType::ALT_MASK),
-        );
+    let w = canvas.downgrade();
+    source.connect_begin(move |g, seq| {
+        let pressed = g
+            .current_event_state()
+            .contains(gdk::ModifierType::ALT_MASK);
+        alt.set(pressed);
+        // Start writing the drag file now, off the UI thread, so it's usually ready by `prepare`.
+        if pressed
+            && let Some(canvas) = w.upgrade()
+            && let Some((x, y)) = g.point(seq)
+            && let Some(item) = image_at(&canvas, Vec2::new(x, y))
+            && let Some(asset) = transfer::original_asset(&item)
+            && let Some(bytes) = canvas.asset_bytes(asset)
+            && let Some((dir, path)) = drag_path(asset, &bytes)
+        {
+            gio::spawn_blocking(move || {
+                if let Err(e) = write_once(&dir, &path, &bytes) {
+                    tracing::warn!("drag out: could not write {}: {e}", path.display());
+                }
+            });
+        }
     });
 
     let w = canvas.downgrade();
@@ -99,11 +119,25 @@ fn content_for(canvas: &CanvasWidget, item: &Item) -> Option<gdk::ContentProvide
     (!parts.is_empty()).then(|| gdk::ContentProvider::new_union(&parts))
 }
 
-/// Write the original bytes of `asset` to the drag directory (unless already there).
+/// Where the drag file for `asset` goes: `$XDG_RUNTIME_DIR/shaddowref-drag/<hash>.<ext>`.
+/// `None` without a runtime dir.
+fn drag_path(asset: &AssetId, bytes: &[u8]) -> Option<(PathBuf, PathBuf)> {
+    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("shaddowref-drag");
+    let path = dir.join(format!("{asset}.{}", sniff_extension(bytes)));
+    Some((dir, path))
+}
+
+/// The drag file for `asset`, if it's ready (or small enough to write right now).
 fn original_file(canvas: &CanvasWidget, asset: &AssetId) -> Option<PathBuf> {
     let bytes = canvas.asset_bytes(asset)?;
-    let dir = glib::user_runtime_dir().join("shaddowref-drag");
-    let path = dir.join(format!("{asset}.{}", sniff_extension(&bytes)));
+    let (dir, path) = drag_path(asset, &bytes)?;
+    if is_complete(&path, &bytes) {
+        return Some(path);
+    }
+    if bytes.len() > SYNC_WRITE_MAX {
+        tracing::debug!("drag out: file not written yet, offering the bytes only");
+        return None;
+    }
     match write_once(&dir, &path, &bytes) {
         Ok(()) => Some(path),
         Err(e) => {
@@ -113,10 +147,14 @@ fn original_file(canvas: &CanvasWidget, asset: &AssetId) -> Option<PathBuf> {
     }
 }
 
+fn is_complete(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+}
+
 /// Write `bytes` to `path` via a temp file + rename, unless a file of that size is there
 /// (the name is the content hash).
 fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+    if is_complete(path, bytes) {
         return Ok(());
     }
     {
@@ -126,7 +164,9 @@ fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .mode(0o700)
             .create(dir)?;
     }
-    let tmp = dir.join(format!(".{}.tmp", std::process::id()));
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{}-{n}.tmp", std::process::id()));
     let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);

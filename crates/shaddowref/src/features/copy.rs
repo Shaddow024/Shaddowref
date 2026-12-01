@@ -24,7 +24,9 @@ use shaddowref_core::transfer::{self, Transfer};
 const MAX_COPY_PX: f64 = 8192.0;
 
 pub fn run(canvas: &CanvasWidget) {
-    let selection = canvas.selection();
+    // A selected frame brings its members, like moving it does.
+    let selection =
+        shaddowref_core::shapes::drag_targets(&canvas.imp_board_snapshot(), &canvas.selection()).0;
     let items: Vec<Item> = canvas
         .items()
         .into_iter()
