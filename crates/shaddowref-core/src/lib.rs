@@ -4,6 +4,8 @@ pub mod board;
 pub mod camera;
 pub mod config;
 pub mod crop;
+pub mod duplicate;
+pub mod edge_scroll;
 pub mod edit;
 pub mod export;
 pub mod format;

@@ -110,6 +110,44 @@ pub fn drag_membership(hovered: Option<ItemId>, toggled: bool) -> Membership {
     }
 }
 
+/// What pressing F during a move drag would do to the dragged elements' frame, for the hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleEffect {
+    /// Take them out of the frame they're in.
+    Leave,
+    /// Not join the hovered frame (they aren't in one).
+    DontJoin,
+    /// Join the hovered frame.
+    Join,
+    /// Stay in the frame they're in.
+    Stay,
+}
+
+/// The effect of pressing F now, given the hovered frame, the frame the dragged elements are
+/// in (`current`) and whether F is already toggled. `None` when F changes nothing.
+pub fn toggle_effect(
+    hovered: Option<ItemId>,
+    current: Option<ItemId>,
+    toggled: bool,
+) -> Option<ToggleEffect> {
+    let result = |m: Membership| match m {
+        Membership::Keep => current,
+        Membership::Join(f) => Some(f),
+        Membership::Leave => None,
+    };
+    let now = result(drag_membership(hovered, toggled));
+    let after = result(drag_membership(hovered, !toggled));
+    if now == after {
+        return None;
+    }
+    Some(match after {
+        None if current.is_some() => ToggleEffect::Leave,
+        None => ToggleEffect::DontJoin,
+        Some(f) if Some(f) == current => ToggleEffect::Stay,
+        Some(_) => ToggleEffect::Join,
+    })
+}
+
 /// The command for a finished move drag, as one undo step: move `moving` (everything that
 /// moves, including the members of dragged frames) by `delta`, apply `membership` to
 /// `members` (the dragged non-frame elements), grow the affected frames to fit their
@@ -378,6 +416,27 @@ mod tests {
             vec![ItemId(1), ItemId(2)]
         );
         assert!(create_around(&b, ItemId(8), &[], "x").is_none());
+    }
+
+    #[test]
+    fn toggle_effect_rules() {
+        use ToggleEffect::*;
+        let (a, b) = (Some(ItemId(1)), Some(ItemId(2)));
+        // Not in a frame, nothing hovered: F does nothing.
+        assert_eq!(toggle_effect(None, None, false), None);
+        assert_eq!(toggle_effect(None, None, true), None);
+        // Not in a frame, over one: F means don't join; again: join.
+        assert_eq!(toggle_effect(a, None, false), Some(DontJoin));
+        assert_eq!(toggle_effect(a, None, true), Some(Join));
+        // In a frame, outside it: F takes them out; again: they stay.
+        assert_eq!(toggle_effect(None, a, false), Some(Leave));
+        assert_eq!(toggle_effect(None, a, true), Some(Stay));
+        // Over their own frame: same.
+        assert_eq!(toggle_effect(a, a, false), Some(Leave));
+        assert_eq!(toggle_effect(a, a, true), Some(Stay));
+        // In one frame, over another: F leaves both; again: join the hovered one.
+        assert_eq!(toggle_effect(b, a, false), Some(Leave));
+        assert_eq!(toggle_effect(b, a, true), Some(Join));
     }
 
     #[test]

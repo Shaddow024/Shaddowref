@@ -77,6 +77,12 @@ The file actions come last:
 
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
 
+Duplicating (`ctrl+d`) selects the copies, offset down-right by one grid step (a coarser grid multiple when
+zoomed out, so they're always visibly apart). A copied frame brings its members, and their copies belong to the
+new frame. A copied element whose frame wasn't copied stays in that frame, which grows to fit. Copies go on top
+of everything (copied frames right above their originals, so frames stay at the back). Copied images keep their
+file name; their "added" time is the time of the copy.
+
 ## Image adjustments
 
 | Keys | Action | Action id |
@@ -165,7 +171,7 @@ A grey placeholder shows where images will appear while they load or download.
 Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwise at the window center.
 
 While dragging (and in the arrow and crop tools) the right side of the info bar shows which keys do what,
-e.g. `Ctrl` to snap to the grid, `Shift` to keep the stacking order and `f` for frames.
+Blender-style, e.g. `Esc` Cancel · `Ctrl` Snap · `Shift` Keep order · `F` Join frame.
 
 ## Mouse & touchpad (not rebindable yet)
 
@@ -178,6 +184,8 @@ e.g. `Ctrl` to snap to the grid, `Shift` to keep the stacking order and `f` for 
 | `Ctrl` while moving | Snap the selection's top-left corner to the grid (`grid_size`, works with the grid hidden) |
 | Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
 | Left-drag a corner handle | Scale the selection around the opposite corner |
+| `Escape` or right-click while dragging | Cancel the move / scale / rubber band / arrow (nothing changes; also while drawing with the arrow tool, which stays active) |
+| Dragging near the window edge (or past it) | Scroll the view that way, faster the closer to the edge, while moving, scaling, rubber-band selecting or drawing arrows |
 | `Alt` + left-drag on image | Drag the image out to another program (the original file; a cropped/rotated/… image as a rendered picture) |
 | Mouse wheel | Zoom at cursor |
 | Middle-drag | Pan |

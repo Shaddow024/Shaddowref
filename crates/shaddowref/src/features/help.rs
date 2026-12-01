@@ -32,6 +32,8 @@ const MOUSE: &[(&str, &str)] = &[
     ("Drag element", "Move selection (brings it to front)"),
     ("Shift + drag element", "Move without changing stacking"),
     ("Ctrl while moving", "Snap to the grid"),
+    ("Esc / right-click while dragging", "Cancel the drag"),
+    ("Drag to the window edge", "Scroll the view"),
     ("Drag empty canvas", "Rubber-band select (Shift adds)"),
     (
         "Drag corner handle",

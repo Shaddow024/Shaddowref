@@ -11,8 +11,11 @@ use shaddowref_core::summary::{SelectionSummary, Tri, summarize};
 
 /// The widgets the refresh closure updates.
 struct Parts {
-    /// What keys do in the current drag/tool (right side, before the `?` button).
-    hint: gtk::Label,
+    /// What keys do in the current drag/tool (right side, before the `?` button): key caps
+    /// with short verbs, like Blender's status bar during modal operators.
+    hint: gtk::Box,
+    /// What `hint` shows (rebuilt only when it changes).
+    shown_hint: std::cell::RefCell<Vec<crate::canvas::HintItem>>,
     file: gtk::Label,
     selection: gtk::Label,
     chips: gtk::Box,
@@ -55,10 +58,9 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     spacer.set_hexpand(true);
     bar.append(&spacer);
 
-    let hint = gtk::Label::new(None);
-    hint.add_css_class("drag-hint");
-    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    hint.set_xalign(1.0);
+    let hint = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    hint.add_css_class("modal-hint");
+    hint.set_valign(gtk::Align::Center);
     hint.set_visible(false);
     bar.append(&hint);
 
@@ -83,6 +85,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
 
     let parts = std::rc::Rc::new(Parts {
         hint,
+        shown_hint: Default::default(),
         file,
         selection,
         chips,
@@ -104,10 +107,16 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
 
 fn refresh(canvas: &CanvasWidget, parts: &Parts) {
     // During drags and tools: a hint at the top right.
-    let hint = canvas.hint();
-    parts.hint.set_visible(hint.is_some());
-    if let Some(h) = &hint {
-        parts.hint.set_text(h);
+    let hint = canvas.hint().unwrap_or_default();
+    if *parts.shown_hint.borrow() != hint {
+        while let Some(child) = parts.hint.first_child() {
+            parts.hint.remove(&child);
+        }
+        for (key, verb) in &hint {
+            parts.hint.append(&hint_item(key, verb));
+        }
+        parts.hint.set_visible(!hint.is_empty());
+        parts.shown_hint.replace(hint);
     }
 
     // File name and dirty star.
@@ -207,6 +216,20 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         }
     }
     parts.chips.set_visible(parts.chips.first_child().is_some());
+}
+
+/// One hint entry: the key as a key cap, then what it does.
+fn hint_item(key: &str, verb: &str) -> gtk::Box {
+    let item = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    item.add_css_class("hint-item");
+    let cap = gtk::Label::new(Some(key));
+    cap.add_css_class("keycap");
+    cap.set_valign(gtk::Align::Center);
+    item.append(&cap);
+    let label = gtk::Label::new(Some(verb));
+    label.add_css_class("hint-verb");
+    item.append(&label);
+    item
 }
 
 /// When an image was added, in local time: `2026-12-01 18:05`.

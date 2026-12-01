@@ -302,7 +302,7 @@ impl CanvasWidget {
 
 /// The current time in Unix seconds, for `ImageData::added` (`None` if the clock is
 /// before 1970).
-fn unix_now() -> Option<i64> {
+pub(crate) fn unix_now() -> Option<i64> {
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
