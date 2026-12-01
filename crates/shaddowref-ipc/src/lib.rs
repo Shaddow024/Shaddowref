@@ -251,7 +251,50 @@ pub fn parse_request(line: &str) -> Result<RequestEnvelope, ResponseEnvelope> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| invalid(0, format!("not JSON: {e}")))?;
     let id = value.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
-    serde_json::from_value(value).map_err(|e| invalid(id, format!("invalid request: {e}")))
+    let first_error = match serde_json::from_value(value.clone()) {
+        Ok(env) => return Ok(env),
+        Err(e) => e,
+    };
+    // Be lenient about `params`: omitted for a method whose parameters are all optional,
+    // or `{}` for a method without parameters.
+    if let Some(obj) = value.as_object() {
+        let mut retry = obj.clone();
+        match retry.get("params") {
+            None => {
+                retry.insert("params".into(), serde_json::json!({}));
+            }
+            Some(p) if p.as_object().is_some_and(|o| o.is_empty()) => {
+                retry.remove("params");
+            }
+            Some(_) => {}
+        }
+        if let Ok(env) = serde_json::from_value(serde_json::Value::Object(retry)) {
+            return Ok(env);
+        }
+    }
+    Err(invalid(id, format!("invalid request: {first_error}")))
+}
+
+/// Parse a request given without an `id` (e.g. from the command line), with the same
+/// leniency as [`parse_request`].
+pub fn parse_request_body(json: &str) -> Result<Request, IpcError> {
+    let mut value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|e| IpcError::new(ErrorCode::InvalidRequest, format!("not JSON: {e}")))?;
+    let Some(obj) = value.as_object_mut() else {
+        return Err(IpcError::new(
+            ErrorCode::InvalidRequest,
+            "expected a JSON object",
+        ));
+    };
+    obj.insert("id".into(), 0.into());
+    match parse_request(&value.to_string()) {
+        Ok(env) => Ok(env.request),
+        Err(ResponseEnvelope {
+            outcome: Outcome::Error(e),
+            ..
+        }) => Err(e),
+        Err(_) => Err(IpcError::new(ErrorCode::InvalidRequest, "invalid request")),
+    }
 }
 
 /// Serialize a response as one line (with trailing newline).

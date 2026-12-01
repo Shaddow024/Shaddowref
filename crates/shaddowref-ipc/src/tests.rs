@@ -56,6 +56,42 @@ fn request_wire_format() {
 }
 
 #[test]
+fn params_may_be_omitted_when_all_optional() {
+    for (json, expected) in [
+        (
+            r#"{"id":1,"method":"frame_view"}"#,
+            Request::FrameView { ids: vec![] },
+        ),
+        (
+            r#"{"id":1,"method":"arrange"}"#,
+            Request::Arrange { ids: vec![] },
+        ),
+        (r#"{"id":1,"method":"save"}"#, Request::Save { path: None }),
+        (
+            r#"{"id":1,"method":"screenshot"}"#,
+            Request::Screenshot {
+                ids: vec![],
+                max_size: None,
+            },
+        ),
+        (r#"{"id":1,"method":"ping","params":{}}"#, Request::Ping),
+    ] {
+        assert_eq!(
+            parse_request(json).map(|e| e.request),
+            Ok(expected),
+            "{json}"
+        );
+    }
+    assert_eq!(
+        parse_request_body(r#"{"method":"frame_view"}"#),
+        Ok(Request::FrameView { ids: vec![] })
+    );
+    assert!(parse_request_body("[1]").is_err());
+    // Required params are still required.
+    assert!(parse_request(r#"{"id":1,"method":"add_note"}"#).is_err());
+}
+
+#[test]
 fn every_request_roundtrips() {
     let reqs = vec![
         Request::Ping,

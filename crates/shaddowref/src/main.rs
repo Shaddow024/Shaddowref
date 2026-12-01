@@ -119,9 +119,9 @@ fn ipc_cli(request: Option<&std::ffi::OsString>) -> glib::ExitCode {
                 .into(),
         );
     };
-    let request: shaddowref_ipc::Request = match serde_json::from_str(json) {
+    let request = match shaddowref_ipc::parse_request_body(json) {
         Ok(r) => r,
-        Err(e) => return fail(format!("invalid request: {e}")),
+        Err(e) => return fail(format!("invalid request: {}", e.message)),
     };
     let mut client = match shaddowref_ipc::Client::connect_default() {
         Ok(c) => c,

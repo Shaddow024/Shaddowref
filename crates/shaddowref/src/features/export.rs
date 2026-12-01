@@ -93,6 +93,9 @@ pub async fn write_png(
 /// Render `items` (bottom to top) cropped to their bounds plus a margin, at 1 px per world
 /// unit or scaled down so that neither side exceeds `max_px`. Must run on the UI thread
 /// (GPU rendering); encode the texture elsewhere (`save_to_png_bytes`).
+/// Height (screen px) reserved above a frame's top edge for its title.
+const FRAME_TITLE_PX: f64 = 24.0;
+
 pub fn render(
     canvas: &CanvasWidget,
     items: &[Item],
@@ -103,7 +106,23 @@ pub fn render(
         .map(Item::bounds)
         .reduce(|a, b| a.union(&b))
         .ok_or_else(|| anyhow!("there is nothing to render"))?;
-    let frame = export_frame(content, MARGIN, max_px);
+    let mut frame = export_frame(content, MARGIN, max_px);
+    // Frame titles are drawn above the frame's top edge at a fixed screen size, so their
+    // height in world units depends on the scale: make room for them and fit again.
+    let titled_top = items
+        .iter()
+        .filter(|i| i.as_frame().is_some_and(|f| !f.title.is_empty()))
+        .map(|i| i.bounds().min.y)
+        .reduce(f64::min);
+    if let Some(top) = titled_top {
+        let title_world = FRAME_TITLE_PX / frame.scale;
+        let needed_top = top - title_world;
+        if needed_top < content.min.y {
+            let mut with_titles = content;
+            with_titles.min.y = needed_top;
+            frame = export_frame(with_titles, MARGIN, max_px);
+        }
+    }
     // The renderer's camera can't zoom out further than MIN_ZOOM; below that the PNG would be cut off.
     if frame.scale < shaddowref_core::camera::MIN_ZOOM {
         anyhow::bail!(
