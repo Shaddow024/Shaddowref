@@ -1,12 +1,216 @@
-//! The info bar at the top of the window. TODO: implement (file name, dirty star,
-//! selection info, help button).
+//! The info bar at the top of the window: board file name (with a `*` when there are
+//! unsaved edits), a summary of the selection, and a `?` button for the help overlay.
+//!
+//! It never takes keyboard focus away from the canvas. It refreshes on
+//! [`CanvasWidget::connect_state_changed`].
 
 use crate::canvas::CanvasWidget;
 use gtk::prelude::*;
 use gtk4 as gtk;
+use shaddowref_core::summary::{SelectionSummary, Tri, summarize};
 
-pub fn build(_canvas: &CanvasWidget) -> gtk::Widget {
+/// The widgets the refresh closure updates.
+struct Parts {
+    file: gtk::Label,
+    selection: gtk::Label,
+    chips: gtk::Box,
+    note_controls: gtk::Box,
+}
+
+pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.add_css_class("info-bar");
+    // Nothing in the bar may take keyboard focus from the canvas.
+    bar.set_can_focus(false);
+    bar.set_focusable(false);
+
+    let file = gtk::Label::new(None);
+    file.add_css_class("file-name");
+    file.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    file.set_max_width_chars(40);
+    bar.append(&file);
+
+    let sep = gtk::Separator::new(gtk::Orientation::Vertical);
+    bar.append(&sep);
+
+    let selection = gtk::Label::new(None);
+    selection.add_css_class("selection");
+    bar.append(&selection);
+
+    // Reserved slot for the notes feature (font size / bold / underline controls).
+    let note_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    note_controls.add_css_class("note-controls");
+    note_controls.set_widget_name("note-controls");
+    note_controls.set_visible(false);
+    bar.append(&note_controls);
+
+    let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    chips.add_css_class("chips");
+    bar.append(&chips);
+
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    bar.append(&spacer);
+
+    let help = gtk::Button::with_label("?");
+    help.add_css_class("flat");
+    help.add_css_class("help-button");
+    help.set_tooltip_text(Some("All hotkeys (? or F1)"));
+    help.set_focusable(false);
+    help.set_can_focus(false);
+    help.set_focus_on_click(false);
+    help.set_valign(gtk::Align::Center);
+    let weak = canvas.downgrade();
+    help.connect_clicked(move |_| {
+        if let Some(canvas) = weak.upgrade() {
+            canvas.grab_focus();
+            crate::features::help::show(&canvas);
+        }
+    });
+    bar.append(&help);
+
+    let parts = Parts {
+        file,
+        selection,
+        chips,
+        note_controls,
+    };
+    refresh(canvas, &parts);
+
+    // The bar lives as long as the window; hold only weak refs in the listener.
+    let weak_canvas = canvas.downgrade();
+    let weak = (
+        parts.file.downgrade(),
+        parts.selection.downgrade(),
+        parts.chips.downgrade(),
+        parts.note_controls.downgrade(),
+    );
+    canvas.connect_state_changed(move || {
+        let (Some(canvas), Some(file), Some(selection), Some(chips), Some(note_controls)) = (
+            weak_canvas.upgrade(),
+            weak.0.upgrade(),
+            weak.1.upgrade(),
+            weak.2.upgrade(),
+            weak.3.upgrade(),
+        ) else {
+            return;
+        };
+        refresh(
+            &canvas,
+            &Parts {
+                file,
+                selection,
+                chips,
+                note_controls,
+            },
+        );
+    });
+
     bar.upcast()
+}
+
+fn refresh(canvas: &CanvasWidget, parts: &Parts) {
+    // File name and dirty star.
+    let path = canvas.file_path();
+    let name = path
+        .as_deref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled".to_owned());
+    let star = if canvas.is_dirty() { " *" } else { "" };
+    parts.file.set_text(&format!("{name}{star}"));
+    parts
+        .file
+        .set_tooltip_text(path.as_deref().map(|p| p.display().to_string()).as_deref());
+
+    // Selection summary.
+    let items: Vec<_> = canvas
+        .selection()
+        .into_iter()
+        .filter_map(|id| canvas.item(id))
+        .collect();
+    let refs: Vec<_> = items.iter().collect();
+    let summary = summarize(&refs);
+
+    while let Some(chip) = parts.chips.first_child() {
+        parts.chips.remove(&chip);
+    }
+    parts.selection.remove_css_class("dim");
+    parts
+        .note_controls
+        .set_visible(matches!(summary, SelectionSummary::Notes { .. }));
+
+    match summary {
+        SelectionSummary::Empty => {
+            parts.selection.set_text("No selection");
+            parts.selection.add_css_class("dim");
+        }
+        SelectionSummary::Images {
+            count,
+            flip_h,
+            flip_v,
+            grayscale,
+            cropped,
+            rotation,
+        } => {
+            parts.selection.set_text(&plural(count, "Image", "images"));
+            for (tri, label) in [
+                (flip_h, "Flipped H"),
+                (flip_v, "Flipped V"),
+                (grayscale, "Grayscale"),
+                (cropped, "Cropped"),
+            ] {
+                add_tri_chip(&parts.chips, tri, label);
+            }
+            match rotation {
+                Some(0) => {}
+                Some(deg) => add_chip(&parts.chips, &format!("Rotated {deg}°"), false),
+                None => add_chip(&parts.chips, "Rotated (some)", true),
+            }
+        }
+        SelectionSummary::Notes { count, .. } => {
+            parts.selection.set_text(&plural(count, "Note", "notes"));
+        }
+        SelectionSummary::Mixed { count, .. } => {
+            parts.selection.set_text(&format!("{count} elements"));
+        }
+    }
+    parts.chips.set_visible(parts.chips.first_child().is_some());
+}
+
+/// "Image" for one, "3 images" for several.
+fn plural(count: usize, one: &str, many: &str) -> String {
+    if count == 1 {
+        one.to_owned()
+    } else {
+        format!("{count} {many}")
+    }
+}
+
+fn add_tri_chip(chips: &gtk::Box, tri: Tri, label: &str) {
+    match tri {
+        Tri::No => {}
+        Tri::Yes => add_chip(chips, label, false),
+        Tri::Mixed => add_chip(chips, &format!("{label} (some)"), true),
+    }
+}
+
+fn add_chip(chips: &gtk::Box, text: &str, partial: bool) {
+    let chip = gtk::Label::new(Some(text));
+    chip.add_css_class("chip");
+    if partial {
+        chip.add_css_class("partial");
+    }
+    chips.append(&chip);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plural;
+
+    #[test]
+    fn plural_labels() {
+        assert_eq!(plural(1, "Image", "images"), "Image");
+        assert_eq!(plural(3, "Image", "images"), "3 images");
+    }
 }
