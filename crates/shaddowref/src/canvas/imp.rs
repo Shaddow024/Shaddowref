@@ -33,12 +33,19 @@ fn grect(r: &Rect) -> graphene::Rect {
 }
 
 fn outline(snapshot: &gtk::Snapshot, r: &Rect, width: f32, color: gdk::RGBA) {
+    outline_rounded(snapshot, r, 0.0, width, color);
+}
+
+fn outline_rounded(snapshot: &gtk::Snapshot, r: &Rect, radius: f32, width: f32, color: gdk::RGBA) {
     snapshot.append_border(
-        &gsk::RoundedRect::from_rect(grect(r), 0.0),
+        &gsk::RoundedRect::from_rect(grect(r), radius),
         &[width; 4],
         &[color; 4],
     );
 }
+
+/// Corner radius of the rubber-band selection box (pixels).
+const RUBBER_RADIUS: f32 = 4.0;
 
 #[derive(Default)]
 pub struct CanvasWidget {
@@ -333,7 +340,14 @@ impl WidgetImpl for CanvasWidget {
             .map(&shown_item)
             .collect();
         for it in selected_items.iter().filter(|i| i.as_arrow().is_none()) {
-            outline(snapshot, &to_screen(it.bounds()), 1.5, accent(1.0));
+            let r = to_screen(it.bounds());
+            // Frames are rounded boxes: their outline follows the corners.
+            let radius = if it.as_frame().is_some() {
+                crate::features::frames::screen_radius(&r, camera.zoom())
+            } else {
+                0.0
+            };
+            outline_rounded(snapshot, &r, radius, 1.5, accent(1.0));
         }
         let group = selected_items
             .iter()
@@ -363,7 +377,8 @@ impl WidgetImpl for CanvasWidget {
         let moving = matches!(*self.drag.borrow(), Drag::Move { moved: true, .. });
         if moving && let Some(f) = obj.drag_target_frame().and_then(|id| board.item(id)) {
             let r = to_screen(f.bounds());
-            let rounded = gsk::RoundedRect::from_rect(grect(&r), 8.0);
+            let radius = crate::features::frames::screen_radius(&r, camera.zoom());
+            let rounded = gsk::RoundedRect::from_rect(grect(&r), radius);
             snapshot.push_rounded_clip(&rounded);
             snapshot.append_color(&accent(0.08), &grect(&r));
             snapshot.pop();
@@ -372,8 +387,12 @@ impl WidgetImpl for CanvasWidget {
 
         if let Some(r) = self.rubber.get() {
             let r = to_screen(r);
+            let radius = RUBBER_RADIUS.min((r.width().min(r.height()) / 2.0) as f32);
+            let rounded = gsk::RoundedRect::from_rect(grect(&r), radius);
+            snapshot.push_rounded_clip(&rounded);
             snapshot.append_color(&accent(0.12), &grect(&r));
-            outline(snapshot, &r, 1.0, accent(0.9));
+            snapshot.pop();
+            outline_rounded(snapshot, &r, radius, 1.0, accent(0.9));
         }
 
         let placeholder_fill = gdk::RGBA::new(0.35, 0.35, 0.35, 0.85);

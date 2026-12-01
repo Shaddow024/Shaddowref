@@ -28,10 +28,11 @@ use std::cell::Cell;
 /// a range in pixels so it stays visible far out and subtle close up.
 const RADIUS_WORLD: f64 = 12.0;
 const RADIUS_PX_RANGE: (f64, f64) = (3.0, 24.0);
-/// The box: a dark grey, tinted by the frame colour by this much.
-const BOX_BASE: Color = Color::rgb(0x1f, 0x1f, 0x21);
-const BOX_TINT: f64 = 0.12;
-const BOX_ALPHA: f32 = 0.94;
+/// The box: translucent black (so it's always darker than the background behind it),
+/// tinted by the frame colour by this much.
+const BOX_BASE: Color = Color::rgb(0, 0, 0);
+const BOX_TINT: f64 = 0.1;
+const BOX_ALPHA: f32 = 0.4;
 const TITLE_RGBA: (f32, f32, f32, f32) = (0.84, 0.84, 0.86, 1.0);
 /// Titles smaller than this on screen are skipped (zoomed far out).
 const MIN_TITLE_PX: f64 = 2.0;
@@ -104,6 +105,15 @@ fn header_screen_rect(frame: &FrameData, r: &Rect, zoom: f64) -> Rect {
     shapes::header_rect(*r, frame.header_height() * zoom)
 }
 
+/// Corner radius (pixels) of a frame drawn at screen rect `r`: also used for its selection
+/// outline and drop highlight, so they hug the box.
+pub fn screen_radius(r: &Rect, zoom: f64) -> f32 {
+    (RADIUS_WORLD * zoom)
+        .clamp(RADIUS_PX_RANGE.0, RADIUS_PX_RANGE.1)
+        .min(r.width().min(r.height()) / 2.0)
+        .max(0.0) as f32
+}
+
 /// The frame's box colour: dark grey, slightly tinted by its colour.
 fn box_color(frame: &FrameData) -> gdk::RGBA {
     rgba(
@@ -127,9 +137,7 @@ pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let zoom = camera.zoom();
     let b = item.bounds();
     let r = Rect::from_origin_size(camera.world_to_screen(b.min), b.size() * zoom);
-    let radius = (RADIUS_WORLD * zoom)
-        .clamp(RADIUS_PX_RANGE.0, RADIUS_PX_RANGE.1)
-        .min(r.width().min(r.height()) / 2.0) as f32;
+    let radius = screen_radius(&r, zoom);
     let rounded = gsk::RoundedRect::from_rect(grect(&r), radius);
     snapshot.push_rounded_clip(&rounded);
     snapshot.append_color(&box_color(frame), &grect(&r));
@@ -323,21 +331,22 @@ fn sync(canvas: &CanvasWidget) {
 fn editor_css(style: &TextStyle, size_px: f64) -> String {
     let font = text_style::css_declarations(style, size_px);
     let palette = crate::theme::palette();
-    let border =
-        shaddowref_core::theme::css(shaddowref_core::theme::with_alpha(palette.accent, 0.9));
+    // Edited in place: no box, just the title text (as drawn) and an accent caret.
+    let text = shaddowref_core::theme::css(palette.text_strong);
+    let caret = shaddowref_core::theme::css(palette.accent);
     let selection = crate::features::notes::selection_css();
     format!(
         "entry.{EDITOR_CLASS} {{
             min-height: 0; margin: 0; padding: 0 {pad}px;
             {font}
-            color: #eeeeee; caret-color: #eeeeee;
-            background: none; background-color: rgba(18, 18, 20, 0.95);
-            border: 1px solid {border}; border-radius: 3px;
+            color: {text}; caret-color: {caret};
+            background: none; background-color: transparent;
+            border: none; border-radius: 0;
             box-shadow: none; outline: none;
         }}
         entry.{EDITOR_CLASS} > text {{ min-height: 0; }}
         entry.{EDITOR_CLASS} > text selection {{
-            background-color: {selection}; color: #ffffff;
+            background-color: {selection}; color: {text};
         }}",
         pad = (size_px * 0.15).round(),
     )
