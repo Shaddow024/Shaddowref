@@ -215,10 +215,16 @@ impl CanvasWidget {
     pub fn frame_selection(&self) {
         match self.selection_world_rect() {
             Some(r) if self.width() > 0 => {
-                self.imp()
-                    .camera
-                    .borrow_mut()
-                    .frame(r, self.viewport(), FRAME_MARGIN);
+                let max_zoom = {
+                    let board = self.imp().board.borrow();
+                    shaddowref_core::camera::fit_zoom_cap(&board, &self.imp().selection.borrow())
+                };
+                self.imp().camera.borrow_mut().frame_capped(
+                    r,
+                    self.viewport(),
+                    FRAME_MARGIN,
+                    max_zoom,
+                );
                 self.queue_draw();
             }
             _ => self.frame_all(),

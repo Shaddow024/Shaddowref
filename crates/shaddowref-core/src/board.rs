@@ -141,16 +141,28 @@ impl FrameData {
 pub struct ArrowData {
     pub from: Vec2,
     pub to: Vec2,
-    #[serde(default = "ArrowData::default_color")]
-    pub color: Color,
+    /// The arrow's own colour; `None` = the theme accent. Older boards stored the old fixed
+    /// default (`LEGACY_DEFAULT_COLOR`), which is read as `None`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "ArrowData::deserialize_color"
+    )]
+    pub color: Option<Color>,
     /// Line width in world units.
     #[serde(default = "ArrowData::default_width")]
     pub width: f64,
 }
 
 impl ArrowData {
-    pub fn default_color() -> Color {
-        Color::rgb(0xe5, 0xb5, 0x67)
+    /// The fixed arrow colour older boards stored for every arrow.
+    pub const LEGACY_DEFAULT_COLOR: Color = Color::rgb(0xe5, 0xb5, 0x67);
+
+    fn deserialize_color<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Color>, D::Error> {
+        let c = Option::<Color>::deserialize(d)?;
+        Ok(c.filter(|c| *c != Self::LEGACY_DEFAULT_COLOR))
     }
 
     pub fn default_width() -> f64 {
@@ -348,7 +360,7 @@ impl Item {
             kind: ItemKind::Arrow(ArrowData {
                 from: from - min,
                 to: to - min,
-                color: ArrowData::default_color(),
+                color: None,
                 width: ArrowData::default_width(),
             }),
         }
@@ -1639,6 +1651,28 @@ mod tests {
         assert!(!it.is_valid());
         it.as_image_mut().unwrap().name = Some(String::new());
         assert!(!it.is_valid());
+    }
+
+    #[test]
+    fn arrows_follow_the_accent_unless_they_have_their_own_colour() {
+        let a = Item::arrow(ItemId(1), Vec2::ZERO, Vec2::new(5.0, 5.0));
+        assert_eq!(
+            a.as_arrow().unwrap().color,
+            None,
+            "new arrows use the theme accent"
+        );
+        let json = serde_json::to_value(&a).unwrap();
+        assert!(json.get("color").is_none());
+        // Older boards stored the old fixed default; it now means "follow the accent".
+        let old = r##"{"id":2,"position":{"x":0.0,"y":0.0},"type":"arrow","from":{"x":0.0,"y":0.0},"to":{"x":1.0,"y":1.0},"color":"#e5b567"}"##;
+        let it: Item = serde_json::from_str(old).unwrap();
+        assert_eq!(it.as_arrow().unwrap().color, None);
+        // A different stored colour is kept.
+        let custom = old.replace("#e5b567", "#ff0000");
+        let it: Item = serde_json::from_str(&custom).unwrap();
+        assert_eq!(it.as_arrow().unwrap().color, Some(Color::rgb(0xff, 0, 0)));
+        let back: Item = serde_json::from_value(serde_json::to_value(&it).unwrap()).unwrap();
+        assert_eq!(back, it);
     }
 
     #[test]

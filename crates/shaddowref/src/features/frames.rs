@@ -1,8 +1,8 @@
 //! Frames: titled rectangles that group an area of the board.
 //!
-//! - Drawing ([`draw`]): a faint fill and a constant-width border in the frame color, and the
-//!   title as a bold label in a fixed screen size just above the top-left corner (inside the
-//!   title strip that `Item::hit` treats as part of the frame).
+//! - Drawing ([`draw`]): Blender-style, a dark grey rounded box (the frame colour only tints
+//!   it slightly) with the title centred in the strip along its top edge (the header that
+//!   `Item::hit` and frame fitting reserve for it).
 //! - `b` ([`add`]): a frame around the selection (plus a margin), or a new frame at the
 //!   pointer. It is inserted at the bottom of the z-order, selected, and its title edited.
 //! - Dragging a frame carries everything fully inside it (`canvas/input.rs`, via
@@ -24,15 +24,15 @@ use shaddowref_core::keymap::Action;
 use shaddowref_core::shapes;
 use std::cell::Cell;
 
-/// Border width (pixels, at every zoom).
-const BORDER_PX: f32 = 1.5;
-/// Corner radius (pixels, at every zoom).
-const RADIUS_PX: f32 = 8.0;
-/// The body: a dark translucent panel like a text note.
-const BODY_RGBA: (f32, f32, f32, f32) = (0.11, 0.11, 0.12, 0.45);
-/// The header band holding the title: a bit more opaque.
-const HEADER_RGBA: (f32, f32, f32, f32) = (0.08, 0.08, 0.09, 0.85);
-const TITLE_RGBA: (f32, f32, f32, f32) = (0.93, 0.93, 0.93, 1.0);
+/// Corner radius in world units (scales with the zoom, like Blender's frames), clamped to
+/// a range in pixels so it stays visible far out and subtle close up.
+const RADIUS_WORLD: f64 = 12.0;
+const RADIUS_PX_RANGE: (f64, f64) = (3.0, 24.0);
+/// The box: a dark grey, tinted by the frame colour by this much.
+const BOX_BASE: Color = Color::rgb(0x1f, 0x1f, 0x21);
+const BOX_TINT: f64 = 0.12;
+const BOX_ALPHA: f32 = 0.94;
+const TITLE_RGBA: (f32, f32, f32, f32) = (0.84, 0.84, 0.86, 1.0);
 /// Titles smaller than this on screen are skipped (zoomed far out).
 const MIN_TITLE_PX: f64 = 2.0;
 /// Horizontal padding of the title inside the header, relative to the title size.
@@ -104,7 +104,22 @@ fn header_screen_rect(frame: &FrameData, r: &Rect, zoom: f64) -> Rect {
     shapes::header_rect(*r, frame.header_height() * zoom)
 }
 
-/// Draw a frame item through `camera`: a rounded panel with a header band holding the title.
+/// The frame's box colour: dark grey, slightly tinted by its colour.
+fn box_color(frame: &FrameData) -> gdk::RGBA {
+    rgba(
+        shaddowref_core::theme::mix(
+            BOX_BASE,
+            Color {
+                a: 255,
+                ..frame.color
+            },
+            BOX_TINT,
+        ),
+        BOX_ALPHA,
+    )
+}
+
+/// Draw a frame item through `camera`: a dark rounded box with its title centred at the top.
 pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some(frame) = item.as_frame() else {
         return;
@@ -112,27 +127,23 @@ pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let zoom = camera.zoom();
     let b = item.bounds();
     let r = Rect::from_origin_size(camera.world_to_screen(b.min), b.size() * zoom);
-    let rounded = gsk::RoundedRect::from_rect(grect(&r), RADIUS_PX);
+    let radius = (RADIUS_WORLD * zoom)
+        .clamp(RADIUS_PX_RANGE.0, RADIUS_PX_RANGE.1)
+        .min(r.width().min(r.height()) / 2.0) as f32;
+    let rounded = gsk::RoundedRect::from_rect(grect(&r), radius);
     snapshot.push_rounded_clip(&rounded);
-    snapshot.append_color(&rgba4(BODY_RGBA), &grect(&r));
-    let header = header_screen_rect(frame, &r, zoom);
-    snapshot.append_color(&rgba4(HEADER_RGBA), &grect(&header));
-    // A line in the frame color separates the header from the body.
-    let line = Rect::from_origin_size(
-        Vec2::new(header.min.x, header.max.y - 1.0),
-        Vec2::new(header.width(), 1.0),
-    );
-    snapshot.append_color(&rgba(frame.color, 0.8), &grect(&line));
+    snapshot.append_color(&box_color(frame), &grect(&r));
     snapshot.pop();
-    snapshot.append_border(&rounded, &[BORDER_PX; 4], &[rgba(frame.color, 0.9); 4]);
 
     let style = item.text_style().unwrap_or_default();
     let size_px = style.font_size * zoom;
     if frame.title.is_empty() || size_px < MIN_TITLE_PX {
         return;
     }
+    let header = header_screen_rect(frame, &r, zoom);
     let pad = style.font_size * TITLE_PAD_FACTOR * zoom;
     let layout = title_layout(&frame.title, &style, size_px, header.width() - 2.0 * pad);
+    layout.set_alignment(pango::Alignment::Center);
     let height = f64::from(layout.pixel_size().1);
     snapshot.push_clip(&grect(&header));
     snapshot.save();
@@ -274,6 +285,8 @@ pub fn allocate_editor(canvas: &CanvasWidget) {
     let (min_w, _, _, _) = entry.measure(gtk::Orientation::Horizontal, -1);
     let w = (header.width() - pad).max(MIN_EDITOR_WIDTH_PX).round() as i32;
     let w = w.max(min_w);
+    // Centred over the header, like the title it edits.
+    let pad = (header.width() - f64::from(w)).max(0.0);
     let (min_h, nat_h, _, _) = entry.measure(gtk::Orientation::Vertical, w);
     let h = nat_h.max(min_h).max(header.height().round() as i32);
     let x = (header.min.x + pad / 2.0).round() as i32;
@@ -384,6 +397,7 @@ pub fn edit_title(canvas: &CanvasWidget, id: ItemId) {
     let entry = gtk::Entry::new();
     entry.add_css_class(EDITOR_CLASS);
     entry.set_has_frame(false);
+    gtk::prelude::EditableExt::set_alignment(&entry, 0.5);
     entry.set_placeholder_text(Some("Frame title"));
     entry.set_text(&frame.title);
     let w = canvas.downgrade();

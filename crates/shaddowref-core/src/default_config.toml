@@ -5,7 +5,7 @@
 
 [canvas]
 # Background color: "#rrggbb" or "#rrggbbaa"
-background = "#1e1e1e"
+background = "#171717"
 # Zoom multiplier per scroll-wheel step (must be > 1.0 and <= 4.0)
 zoom_speed = 1.15
 # Smooth (trilinear) filtering when images are scaled. false = nearest neighbour (pixel art).
@@ -17,7 +17,7 @@ grid_size = 50.0
 
 [theme]
 # The one highlight colour: selection, handles, key labels, active toggles. "#rrggbb"
-accent = "#85fffc"
+accent = "#5fb3ae"
 
 [import]
 download_timeout_secs = 15

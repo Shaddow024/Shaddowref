@@ -7,6 +7,24 @@ use crate::geometry::{Rect, Vec2};
 
 pub const MIN_ZOOM: f64 = 0.01;
 pub const MAX_ZOOM: f64 = 100.0;
+/// Fitting a selection without images (notes, frames, arrows) never zooms in past this:
+/// text is meant to be read at its own size, not blown up to fill the window.
+pub const TEXT_FIT_MAX_ZOOM: f64 = 1.0;
+
+/// The zoom cap for fitting `ids` into view: none if they include an image (directly or as
+/// a member of a selected frame), else [`TEXT_FIT_MAX_ZOOM`].
+pub fn fit_zoom_cap(board: &crate::board::Board, ids: &[crate::board::ItemId]) -> f64 {
+    let (targets, _) = crate::shapes::drag_targets(board, ids);
+    let has_image = targets
+        .iter()
+        .filter_map(|id| board.item(*id))
+        .any(|it| it.as_image().is_some());
+    if has_image {
+        MAX_ZOOM
+    } else {
+        TEXT_FIT_MAX_ZOOM
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -68,6 +86,12 @@ impl Camera {
 
     /// Fit `rect` into a viewport of `viewport` pixels with `margin` pixels on each side, centered.
     pub fn frame(&mut self, rect: Rect, viewport: Vec2, margin: f64) {
+        self.frame_capped(rect, viewport, margin, MAX_ZOOM);
+    }
+
+    /// Like [`Camera::frame`], but never zooms in past `max_zoom` (small things are centred
+    /// at that zoom instead of filling the view).
+    pub fn frame_capped(&mut self, rect: Rect, viewport: Vec2, margin: f64, max_zoom: f64) {
         let avail_w = (viewport.x - 2.0 * margin).max(1.0);
         let avail_h = (viewport.y - 2.0 * margin).max(1.0);
         let (w, h) = (rect.width(), rect.height());
@@ -77,7 +101,12 @@ impl Camera {
             (false, true) => avail_h / h,
             (false, false) => 1.0,
         };
-        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let max_zoom = if max_zoom.is_finite() {
+            max_zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+        } else {
+            MAX_ZOOM
+        };
+        self.zoom = zoom.clamp(MIN_ZOOM, max_zoom);
         self.pan = rect.center() - viewport / (2.0 * self.zoom);
     }
 
@@ -232,6 +261,46 @@ mod tests {
         c.frame(rect, viewport, 20.0);
         assert_eq!(c.zoom(), 1.0);
         approx(c.world_to_screen(rect.center()), viewport / 2.0);
+    }
+
+    #[test]
+    fn frame_capped_never_zooms_in_past_the_cap() {
+        let mut c = Camera::default();
+        // A small note: fitting it would zoom to 4x; capped at 1x it stays centred.
+        let rect = Rect::from_origin_size(Vec2::new(10.0, 10.0), Vec2::new(200.0, 50.0));
+        let viewport = Vec2::new(800.0, 600.0);
+        c.frame_capped(rect, viewport, 0.0, 1.0);
+        assert_eq!(c.zoom(), 1.0);
+        approx(c.world_to_screen(rect.center()), viewport / 2.0);
+        // Something large still zooms out to fit.
+        let big = Rect::from_origin_size(Vec2::ZERO, Vec2::new(4000.0, 3000.0));
+        c.frame_capped(big, viewport, 0.0, 1.0);
+        assert!((c.zoom() - 0.2).abs() < EPS);
+    }
+
+    #[test]
+    fn fitting_text_is_capped_but_images_are_not() {
+        use crate::board::{AssetId, Board, Command, Item, ItemId};
+        let mut board = Board::default();
+        let note = Item::note(ItemId(1), Vec2::ZERO, "hi", Vec2::new(200.0, 40.0));
+        let img = Item::image(
+            ItemId(2),
+            AssetId::from_bytes(b"i"),
+            Vec2::ZERO,
+            Vec2::new(20.0, 20.0),
+        );
+        let frame = Item::frame(
+            ItemId(3),
+            Rect::from_origin_size(Vec2::new(500.0, 0.0), Vec2::new(300.0, 300.0)),
+            "f",
+        );
+        board
+            .apply(Command::Insert(vec![(0, note), (1, img), (2, frame)]))
+            .unwrap();
+        assert_eq!(fit_zoom_cap(&board, &[ItemId(1)]), TEXT_FIT_MAX_ZOOM);
+        assert_eq!(fit_zoom_cap(&board, &[ItemId(3)]), TEXT_FIT_MAX_ZOOM);
+        assert_eq!(fit_zoom_cap(&board, &[ItemId(1), ItemId(2)]), MAX_ZOOM);
+        assert_eq!(fit_zoom_cap(&board, &[]), TEXT_FIT_MAX_ZOOM);
     }
 
     #[test]

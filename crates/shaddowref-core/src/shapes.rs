@@ -191,13 +191,13 @@ mod tests {
     #[test]
     fn moving_an_endpoint_renormalizes_and_keeps_style() {
         let mut a = Item::arrow(ItemId(7), v(10.0, 10.0), v(50.0, 30.0));
-        a.as_arrow_mut().unwrap().color = Color::rgb(1, 2, 3);
+        a.as_arrow_mut().unwrap().color = Some(Color::rgb(1, 2, 3));
         a.as_arrow_mut().unwrap().width = 9.0;
         let m = with_endpoint_moved(&a, Endpoint::From, v(80.0, 0.0)).unwrap();
         assert_eq!(m.id, ItemId(7));
         assert_eq!(m.arrow_points(), Some((v(80.0, 0.0), v(50.0, 30.0))));
         assert_eq!(m.position, v(50.0, 0.0));
-        assert_eq!(m.as_arrow().unwrap().color, Color::rgb(1, 2, 3));
+        assert_eq!(m.as_arrow().unwrap().color, Some(Color::rgb(1, 2, 3)));
         assert_eq!(m.as_arrow().unwrap().width, 9.0);
         let m = with_endpoint_moved(&a, Endpoint::To, v(0.0, 0.0)).unwrap();
         assert_eq!(m.arrow_points(), Some((v(10.0, 10.0), v(0.0, 0.0))));

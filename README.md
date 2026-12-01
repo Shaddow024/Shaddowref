@@ -110,14 +110,14 @@ shaddowref --print-default-config > ~/.config/shaddowref/config.toml
 
 ```toml
 [canvas]
-background = "#1e1e1e"        # "#rrggbb" or "#rrggbbaa"
+background = "#171717"        # "#rrggbb" or "#rrggbbaa"
 zoom_speed = 1.15             # zoom per wheel step (> 1.0, <= 4.0)
 smooth_scaling = true         # false = nearest neighbour (pixel art)
 grid_style = "dots"           # "dots", "lines" or "none" (space g toggles)
 grid_size = 50.0              # world units between grid points (4-1000); Ctrl-drag snaps to it
 
 [theme]
-accent = "#85fffc"            # the one highlight colour (selection, handles, keys, toggles)
+accent = "#5fb3ae"            # the one highlight colour (selection, handles, keys, toggles)
 
 [import]
 download_timeout_secs = 15

@@ -65,7 +65,11 @@ pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some((from, to, width)) = screen_geometry(item, camera) else {
         return;
     };
-    let Some(color) = item.as_arrow().map(|a| rgba(a.color)) else {
+    // No colour of its own: the theme accent.
+    let Some(color) = item
+        .as_arrow()
+        .map(|a| a.color.map_or_else(|| crate::theme::accent(1.0), rgba))
+    else {
         return;
     };
     let Some(head) = shapes::arrowhead(from, to, width) else {

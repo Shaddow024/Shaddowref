@@ -89,7 +89,7 @@ pub struct CanvasConfig {
 impl Default for CanvasConfig {
     fn default() -> Self {
         Self {
-            background: Color::rgb(0x1e, 0x1e, 0x1e),
+            background: Color::rgb(0x17, 0x17, 0x17),
             zoom_speed: 1.15,
             smooth_scaling: true,
             grid_style: GridStyle::Dots,

@@ -73,7 +73,7 @@ The file actions come last:
 | `Escape` | Clear selection | `clear-selection` |
 | `Page_Up` | Bring selection to front | `bring-to-front` |
 | `Page_Down` | Send selection to back | `send-to-back` |
-| `shift+v` | View selection: fit it in the window (or everything, if nothing is selected) | `view-selection` |
+| `shift+v` | View selection: fit it in the window (or everything, if nothing is selected). Without images in it (notes, frames), it doesn't zoom in past 100% | `view-selection` |
 
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
 
