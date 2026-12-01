@@ -84,6 +84,17 @@ impl Look {
 }
 
 impl ImageItem {
+    /// Finite position, positive finite size and scale, and a valid look.
+    pub fn is_valid(&self) -> bool {
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        self.position.x.is_finite()
+            && self.position.y.is_finite()
+            && positive(self.size.x)
+            && positive(self.size.y)
+            && positive(self.scale)
+            && self.look.is_valid()
+    }
+
     /// Size of the cropped image at its scale, before rotation (its "local" size).
     pub fn local_size(&self) -> Vec2 {
         let crop = self.look.crop_or_full().size();
@@ -144,6 +155,8 @@ pub enum BoardError {
     UnknownId(ItemId),
     #[error("reorder is not a permutation of the current items")]
     InvalidOrder,
+    #[error("item {0:?}: asset and native size can't be changed")]
+    ImmutableField(ItemId),
     #[error("replace list contains item {0:?} twice")]
     DuplicateInReplace(ItemId),
     #[error("item {0:?} has invalid geometry")]
@@ -166,16 +179,9 @@ impl Board {
     /// invalid geometry (non-finite position, or size/scale not finite and positive).
     /// `next_id` is one past the largest id (0 if empty).
     pub fn from_items(items: Vec<ImageItem>) -> Result<Board, BoardError> {
-        let positive = |v: f64| v.is_finite() && v > 0.0;
         let mut seen = HashSet::with_capacity(items.len());
         for it in &items {
-            let valid = it.position.x.is_finite()
-                && it.position.y.is_finite()
-                && positive(it.size.x)
-                && positive(it.size.y)
-                && positive(it.scale)
-                && it.look.is_valid();
-            if !valid {
+            if !it.is_valid() {
                 return Err(BoardError::InvalidGeometry(it.id));
             }
             if !seen.insert(it.id) {
@@ -209,6 +215,9 @@ impl Board {
     pub fn apply(&mut self, cmd: Command) -> Result<Command, BoardError> {
         match cmd {
             Command::AddImage(item) => {
+                if !item.is_valid() {
+                    return Err(BoardError::InvalidGeometry(item.id));
+                }
                 if self.item(item.id).is_some() {
                     return Err(BoardError::DuplicateId(item.id));
                 }
@@ -272,6 +281,15 @@ impl Board {
             Command::SetGeometry(geoms) => {
                 let ids: Vec<ItemId> = geoms.iter().map(|g| g.id).collect();
                 let indices = self.indices_of(&ids)?;
+                for g in &geoms {
+                    let valid = g.position.x.is_finite()
+                        && g.position.y.is_finite()
+                        && g.scale.is_finite()
+                        && g.scale > 0.0;
+                    if !valid {
+                        return Err(BoardError::InvalidGeometry(g.id));
+                    }
+                }
                 let mut old = Vec::with_capacity(geoms.len());
                 for (i, g) in indices.into_iter().zip(geoms) {
                     let it = &mut self.items[i];
@@ -311,6 +329,15 @@ impl Board {
                 }
                 let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
                 let indices = self.indices_of(&ids)?;
+                for (&i, it) in indices.iter().zip(&items) {
+                    if !it.is_valid() {
+                        return Err(BoardError::InvalidGeometry(it.id));
+                    }
+                    let current = &self.items[i];
+                    if it.asset != current.asset || it.size != current.size {
+                        return Err(BoardError::ImmutableField(it.id));
+                    }
+                }
                 let mut old = Vec::with_capacity(items.len());
                 for (i, it) in indices.into_iter().zip(items) {
                     old.push(std::mem::replace(&mut self.items[i], it));
@@ -719,6 +746,53 @@ mod tests {
         assert_eq!(
             b.apply(Command::Replace(vec![one.clone(), one])),
             Err(BoardError::DuplicateInReplace(ItemId(1)))
+        );
+        assert_eq!(b.items(), &before[..]);
+    }
+
+    #[test]
+    fn commands_reject_invalid_items_without_change() {
+        let mut b = three();
+        let before = b.items().to_vec();
+        let mut bad_look = before[0].clone();
+        bad_look.look.quarter_turns = 5;
+        assert_eq!(
+            b.apply(Command::Replace(vec![bad_look])),
+            Err(BoardError::InvalidGeometry(ItemId(0)))
+        );
+        let mut bad_pos = before[1].clone();
+        bad_pos.position.x = f64::NAN;
+        assert_eq!(
+            b.apply(Command::Replace(vec![bad_pos])),
+            Err(BoardError::InvalidGeometry(ItemId(1)))
+        );
+        let mut other_asset = before[2].clone();
+        other_asset.asset = AssetId::from_bytes(b"something else");
+        assert_eq!(
+            b.apply(Command::Replace(vec![other_asset])),
+            Err(BoardError::ImmutableField(ItemId(2)))
+        );
+        let mut other_size = before[2].clone();
+        other_size.size = Vec2::new(1.0, 1.0);
+        assert_eq!(
+            b.apply(Command::Replace(vec![other_size])),
+            Err(BoardError::ImmutableField(ItemId(2)))
+        );
+        let g = Geometry {
+            id: ItemId(0),
+            position: Vec2::ZERO,
+            scale: 0.0,
+        };
+        assert_eq!(
+            b.apply(Command::SetGeometry(vec![g])),
+            Err(BoardError::InvalidGeometry(ItemId(0)))
+        );
+        let mut new = item(&mut b, (0.0, 0.0), (10.0, 10.0));
+        new.scale = -1.0;
+        let new_id = new.id;
+        assert_eq!(
+            b.apply(Command::AddImage(new)),
+            Err(BoardError::InvalidGeometry(new_id))
         );
         assert_eq!(b.items(), &before[..]);
     }

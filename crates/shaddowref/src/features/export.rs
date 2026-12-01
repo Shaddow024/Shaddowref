@@ -61,6 +61,13 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
         .reduce(|a, b| a.union(&b))
         .ok_or_else(|| anyhow!("the board is empty"))?;
     let frame = export_frame(content, MARGIN, MAX_PX);
+    // The renderer's camera can't zoom out further than MIN_ZOOM; below that the PNG would be cut off.
+    if frame.scale < shaddowref_core::camera::MIN_ZOOM {
+        anyhow::bail!(
+            "the board is too large to export (it would need to be scaled below {}%)",
+            shaddowref_core::camera::MIN_ZOOM * 100.0
+        );
+    }
     if frame.downscaled() {
         tracing::info!(
             "export: content is too large, scaling down to {:.1}% ({}x{} px)",
@@ -70,10 +77,10 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
         );
     }
 
-    // GPU rendering has to happen on the UI thread.
-    let png = render_png(canvas, &items, &frame)?;
+    // GPU rendering has to happen on the UI thread; PNG encoding and writing don't.
+    let texture = render_texture(canvas, &items, &frame)?;
     let target = path.clone();
-    gio::spawn_blocking(move || std::fs::write(&target, &png))
+    gio::spawn_blocking(move || std::fs::write(&target, texture.save_to_png_bytes()))
         .await
         .map_err(|_| anyhow!("the writer thread panicked"))?
         .with_context(|| format!("writing {}", path.display()))?;
@@ -87,11 +94,11 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn render_png(
+fn render_texture(
     canvas: &CanvasWidget,
     items: &[ImageItem],
     frame: &ExportFrame,
-) -> anyhow::Result<glib::Bytes> {
+) -> anyhow::Result<gdk::Texture> {
     let config = canvas.config();
     let filter = if config.canvas.smooth_scaling {
         gsk::ScalingFilter::Trilinear
@@ -114,8 +121,7 @@ fn render_png(
         .native()
         .and_then(|n| n.renderer())
         .ok_or_else(|| anyhow!("the window has no renderer"))?;
-    let texture = renderer.render_texture(&node, Some(&viewport));
-    Ok(texture.save_to_png_bytes())
+    Ok(renderer.render_texture(&node, Some(&viewport)))
 }
 
 fn rgba(c: Color) -> gdk::RGBA {

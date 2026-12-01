@@ -23,13 +23,13 @@ fn main() -> glib::ExitCode {
         .init();
 
     // Handled before GTK so it works without a display.
-    if std::env::args().any(|a| a == "--print-default-config") {
+    if std::env::args_os().any(|a| a == "--print-default-config") {
         print!("{DEFAULT_CONFIG_TOML}");
         return glib::ExitCode::SUCCESS;
     }
 
     // Toggle click-through in the running instance (works while its window ignores the mouse).
-    if std::env::args().skip(1).any(|a| a == "--click-through") {
+    if std::env::args_os().skip(1).any(|a| a == "--click-through") {
         return toggle_click_through_remote();
     }
 

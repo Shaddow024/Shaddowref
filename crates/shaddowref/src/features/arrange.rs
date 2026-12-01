@@ -52,6 +52,15 @@ pub fn run(canvas: &CanvasWidget) {
         })
         .collect();
     tracing::debug!(count = geoms.len(), whole_board, "arrange");
+    // Already arranged: don't record a no-op undo step (or mark the board dirty).
+    let unchanged = targets
+        .iter()
+        .zip(&geoms)
+        .all(|(it, g)| it.position == g.position);
+    if unchanged {
+        tracing::debug!("arrange: nothing moved");
+        return;
+    }
     canvas.apply_command(Command::SetGeometry(geoms));
 
     if whole_board {

@@ -45,6 +45,9 @@ data/                .desktop, icon, niri-example.kdl, default config
   `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
 - UI state (not config): `shaddowref_core::state::UiState` in `$XDG_STATE_HOME/shaddowref/state.toml`, written by the app
   (e.g. the last image-picker folder). Config stays read-only; things the app *remembers* go here.
+- Image looks: `board::Look` (quarter turns, flips, crop in normalized source coords, grayscale). The math lives in
+  `shaddowref_core::crop`, and drawing in `canvas/render.rs::draw_image` (also used by PNG export). Keep them in sync:
+  flip first, then rotate around the center. Self-contained features live in `crates/shaddowref/src/features/`.
 - Persistence: `shaddowref_core::format` reads and writes `.shref` files (zip: `board.json` + `images/<blake3>.<ext>`).
   `History::revision()` / `mark_saved_at()` track dirtiness, and saves snapshot the revision when they start.
   The app keeps the original bytes of every image in `CanvasWidget.assets` (needed for saving).
@@ -114,5 +117,6 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [ ] M5 IPC: socket server + `shaddowref-ipc`
 - [ ] M6 MCP bridge: `shaddowref-mcp`
-- [ ] M7 v2: rotate/flip/crop, grayscale, auto-arrange, notes, click-through mode, export PNG
+- [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, click-through mode, export PNG
+- [ ] M7b text notes (new item kind; deferred because it touches the whole model)
 - [ ] M8 packaging: .desktop, icon, niri snippet, optional Flatpak
