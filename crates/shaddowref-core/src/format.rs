@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-/// Version 2: items are tagged elements (`"type": "image" | "note"`). Version 1 files
-/// (images only, untagged) are migrated on read.
-pub const FORMAT_VERSION: u32 = 2;
+/// Version 3: elements have explicit frame memberships (`"frame"`). Version 2: items are
+/// tagged elements (`"type"`). Version 1: images only, untagged. Older files are migrated on
+/// read.
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Value of the `format` marker in `board.json`.
 const FORMAT_MARKER: &str = "shaddowref";
@@ -220,8 +221,10 @@ fn read_shref_with_limit<R: Read + Seek>(
     }
 
     let mut items = manifest.items;
-    // Boards from before frame memberships: derive them from what's inside each frame.
-    crate::frames::assign_by_containment(&mut items);
+    // Boards from before frame memberships (< v3): derive them from what's inside each frame.
+    if version < 3 {
+        crate::frames::assign_by_containment(&mut items);
+    }
     let board = Board::from_items(items)?;
     let items = board.items();
     let mut assets = HashMap::new();
@@ -433,14 +436,13 @@ mod tests {
     // ---- sniffing ----
 
     #[test]
-    fn frame_memberships_are_derived_for_older_boards() {
+    fn current_boards_keep_frames_without_members() {
         let frame = Item::frame(
             crate::board::ItemId(0),
             crate::geometry::Rect::from_origin_size(Vec2::ZERO, Vec2::new(1000.0, 1000.0)),
             "F",
         );
-        let mut img = item(1, PNG, (10.0, 10.0), 1.0);
-        img.frame = None;
+        let img = item(1, PNG, (10.0, 10.0), 1.0); // inside, deliberately not a member
         let doc = Document {
             items: vec![frame, img],
             view: None,
@@ -450,6 +452,24 @@ mod tests {
         write_shref(&mut cur, &doc, &assets).unwrap();
         cur.set_position(0);
         let (back, _) = read_shref(cur).unwrap();
+        assert_eq!(
+            back.items[1].frame, None,
+            "no containment migration for current files"
+        );
+    }
+
+    #[test]
+    fn frame_memberships_are_derived_for_older_boards() {
+        let frame = Item::frame(
+            crate::board::ItemId(0),
+            crate::geometry::Rect::from_origin_size(Vec2::ZERO, Vec2::new(1000.0, 1000.0)),
+            "F",
+        );
+        let img = item(1, PNG, (10.0, 10.0), 1.0);
+        let id = AssetId::from_bytes(PNG);
+        let file = format!("images/{id}.png");
+        let json = manifest_json(2, &[frame, img], &[(&id, &file)]);
+        let (back, _) = read_vec(raw_zip(&[(BOARD_JSON, &json), (&file, PNG)])).unwrap();
         assert_eq!(back.items[1].frame, Some(crate::board::ItemId(0)));
     }
 

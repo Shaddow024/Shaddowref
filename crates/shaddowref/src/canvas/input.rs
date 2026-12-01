@@ -604,14 +604,19 @@ fn install_keys(canvas: &CanvasWidget) {
             return glib::Propagation::Proceed;
         }
         // F while moving elements: toggle joining / leaving a frame.
-        let moving = matches!(*c.imp().drag.borrow(), Drag::Move { .. });
-        if moving && (key == gdk::Key::f || key == gdk::Key::F) {
-            if !c.imp().drag_members.borrow().is_empty() {
-                let t = c.imp().frame_toggle.get();
-                c.imp().frame_toggle.set(!t);
-                c.notify_state_changed();
-                c.queue_draw();
-            }
+        let moving = matches!(*c.imp().drag.borrow(), Drag::Move { moved: true, .. });
+        let modifiers = gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK;
+        if moving
+            && (key == gdk::Key::f || key == gdk::Key::F)
+            && !state.intersects(modifiers)
+            && !c.imp().drag_members.borrow().is_empty()
+        {
+            let t = c.imp().frame_toggle.get();
+            c.imp().frame_toggle.set(!t);
+            c.notify_state_changed();
+            c.queue_draw();
             return glib::Propagation::Stop;
         }
         let combo = key_combo(ctrl, key, state);

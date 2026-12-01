@@ -55,7 +55,7 @@ data/                .desktop, icon, niri-example.kdl, default config
   `Item::text_style()`/`with_text_style()`, `features/text_style.rs`, and the info-bar `text_controls.rs`.
   The info-bar hint during drags/tools comes from `CanvasWidget::hint()`.
   Notes live in `features/notes.rs` (Pango rendering, in-place `TextView` editor; height re-fitted to the text), with pure rules in
-  `shaddowref_core::notes`. The info bar (`features/info_bar.rs`, `note_controls.rs`) refreshes on `CanvasWidget::connect_state_changed`.
+  `shaddowref_core::notes`. The info bar (`features/info_bar.rs`, `text_controls.rs`) refreshes on `CanvasWidget::connect_state_changed`.
   The help overlay (`features/help.rs`) is generated from the keymap.
 - Image looks: `board::Look` (quarter turns, flips, crop in normalized source coords, grayscale). The math lives in
   `shaddowref_core::crop`, and drawing in `canvas/render.rs::draw_image` (also used by PNG export). Keep them in sync:

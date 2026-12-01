@@ -558,6 +558,28 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_frames_id_is_never_reused_after_reload() {
+        let b = board(vec![img(1, 0.0, 0.0), img(2, 300.0, 0.0)]);
+        let with_frame = apply(
+            &b,
+            create_around(&b, ItemId(3), &[ItemId(1), ItemId(2)], "F").unwrap(),
+        );
+        let deleted = apply(&with_frame, Command::Remove(vec![ItemId(3)]));
+        // Save + reload: only the items survive (members still reference frame 3).
+        let mut reloaded = Board::from_items(deleted.items().to_vec()).unwrap();
+        let id = reloaded.alloc_id();
+        assert!(id.0 > 3, "id {id:?} would adopt the old members");
+        let mut b2 = deleted.clone();
+        let mut ghost = img(9, 0.0, 0.0);
+        ghost.frame = Some(ItemId(40));
+        b2.apply(Command::AddItem(ghost)).unwrap();
+        assert!(
+            b2.alloc_id().0 > 40,
+            "membership refs count for id allocation"
+        );
+    }
+
+    #[test]
     fn containment_migration_only_when_no_memberships_exist() {
         let mut items = vec![
             frame(0, rect(0.0, 0.0, 1000.0, 1000.0)),

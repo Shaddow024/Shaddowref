@@ -157,6 +157,9 @@ impl CanvasWidget {
         imp.preview_on_top.set(false);
         imp.drag_ids.replace(Vec::new());
         imp.rubber.set(None);
+        imp.drag_members.replace(Vec::new());
+        imp.drop_frame.set(None);
+        imp.frame_toggle.set(false);
         // Tool state belongs to the old board.
         imp.sketch.replace(None);
         self.set_arrow_tool(false);

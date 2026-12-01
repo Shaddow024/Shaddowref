@@ -64,6 +64,9 @@ pub struct CanvasConfig {
     pub background: Color,
     pub zoom_speed: f64,
     pub smooth_scaling: bool,
+    /// Removed setting (click-through mode); accepted and ignored so older configs load.
+    #[serde(rename = "click_through_opacity", skip_serializing)]
+    pub removed_click_through_opacity: Option<f64>,
 }
 
 impl Default for CanvasConfig {
@@ -72,6 +75,7 @@ impl Default for CanvasConfig {
             background: Color::rgb(0x1e, 0x1e, 0x1e),
             zoom_speed: 1.15,
             smooth_scaling: true,
+            removed_click_through_opacity: None,
         }
     }
 }
@@ -360,6 +364,17 @@ mod tests {
             Some(PathBuf::from("/home/u/Boards"))
         );
         assert_eq!(Config::default().boards.default_folder, None);
+    }
+
+    #[test]
+    fn configs_with_removed_keys_still_load() {
+        // Written by --print-default-config before click-through mode was removed.
+        let c = Config::from_toml_str("[canvas]\nclick_through_opacity = 0.5\nzoom_speed = 1.2\n")
+            .unwrap();
+        assert_eq!(
+            c.canvas.zoom_speed, 1.2,
+            "the rest of the config still applies"
+        );
     }
 
     #[test]

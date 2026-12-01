@@ -98,8 +98,11 @@ impl CanvasWidget {
         session: Option<crate::features::crop::CropSession>,
     ) -> Option<crate::features::crop::CropSession> {
         self.queue_draw();
+        let starts_or_ends = self.imp().crop.borrow().is_some() != session.is_some();
         let old = self.imp().crop.replace(session);
-        self.notify_state_changed(); // the info bar hint
+        if starts_or_ends {
+            self.notify_state_changed(); // the info bar hint
+        }
         old
     }
 

@@ -350,6 +350,14 @@ impl Item {
             .map(|a| (self.position + a.from, self.position + a.to))
     }
 
+    /// The smallest `next_id` a board holding this item may use: past its own id and the
+    /// frame it references, so a new element can never take over a (deleted) frame's
+    /// identity and adopt its old members.
+    pub fn min_next_id(&self) -> u64 {
+        let own = self.id.0.saturating_add(1);
+        self.frame.map_or(own, |f| own.max(f.0.saturating_add(1)))
+    }
+
     /// Font and emphasis of the element's text (note text, frame title); `None` for
     /// elements without text.
     pub fn text_style(&self) -> Option<TextStyle> {
@@ -671,11 +679,7 @@ impl Board {
                 return Err(BoardError::DuplicateId(it.id));
             }
         }
-        let next_id = items
-            .iter()
-            .map(|i| i.id.0.saturating_add(1))
-            .max()
-            .unwrap_or(0);
+        let next_id = items.iter().map(Item::min_next_id).max().unwrap_or(0);
         Ok(Board { items, next_id })
     }
 
@@ -705,7 +709,7 @@ impl Board {
                     return Err(BoardError::DuplicateId(item.id));
                 }
                 let id = item.id;
-                self.next_id = self.next_id.max(id.0 + 1);
+                self.next_id = self.next_id.max(item.min_next_id());
                 self.items.push(item);
                 Ok(Command::Remove(vec![id]))
             }
@@ -721,7 +725,7 @@ impl Board {
                 }
                 let ids = list.iter().map(|(_, it)| it.id).collect();
                 for (index, it) in list {
-                    self.next_id = self.next_id.max(it.id.0 + 1);
+                    self.next_id = self.next_id.max(it.min_next_id());
                     let index = index.min(self.items.len());
                     self.items.insert(index, it);
                 }
@@ -827,6 +831,7 @@ impl Board {
                 }
                 let mut old = Vec::with_capacity(items.len());
                 for (i, it) in indices.into_iter().zip(items) {
+                    self.next_id = self.next_id.max(it.min_next_id());
                     old.push(std::mem::replace(&mut self.items[i], it));
                 }
                 Ok(Command::Replace(old))

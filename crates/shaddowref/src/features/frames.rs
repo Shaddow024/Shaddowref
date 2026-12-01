@@ -43,6 +43,8 @@ const MIN_EDITOR_WIDTH_PX: f64 = 160.0;
 const EDITOR_CLASS: &str = "shaddowref-frame-title";
 
 thread_local! {
+    /// The CSS last loaded into `EDITOR_CSS`.
+    static LAST_EDITOR_CSS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// Pango context independent of any visible widget, so PNG export can use it too.
     static PANGO: pango::Context = gtk::Label::new(None).create_pango_context();
     static EDITOR_CSS: gtk::CssProvider = {
@@ -256,7 +258,18 @@ pub fn allocate_editor(canvas: &CanvasWidget) {
     let header = header_screen_rect(frame, &r, zoom);
     // The entry's font follows the frame's title style at the current zoom.
     let style = item.text_style().unwrap_or_default();
-    EDITOR_CSS.with(|css| css.load_from_string(&editor_css(&style, style.font_size * zoom)));
+    // Reloading a display-wide provider restyles every widget: only when the CSS changes.
+    let css = editor_css(&style, style.font_size * zoom);
+    let changed = LAST_EDITOR_CSS.with(|last| {
+        let same = *last.borrow() == css;
+        if !same {
+            last.replace(css.clone());
+        }
+        !same
+    });
+    if changed {
+        EDITOR_CSS.with(|provider| provider.load_from_string(&css));
+    }
     let pad = style.font_size * TITLE_PAD_FACTOR * zoom;
     let (min_w, _, _, _) = entry.measure(gtk::Orientation::Horizontal, -1);
     let w = (header.width() - pad).max(MIN_EDITOR_WIDTH_PX).round() as i32;
