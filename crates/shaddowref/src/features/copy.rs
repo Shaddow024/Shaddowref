@@ -1,5 +1,5 @@
-//! Copy the selection to the clipboard (`space y`, `ctrl+c`), and the content shared with
-//! dragging an image out of the canvas (`features::drag_out`).
+//! Copy the selection to the clipboard (`space y`, `ctrl+c`). [`render`] is also used to
+//! drag an edited image out of the canvas (`features::drag_out`).
 //!
 //! - One unmodified image: its original bytes under their real MIME type (e.g. `image/jpeg`)
 //!   plus the decoded texture, so browsers get the original file and image editors can take
@@ -69,10 +69,7 @@ pub fn render(canvas: &CanvasWidget, items: &[Item]) -> anyhow::Result<gdk::Text
 }
 
 /// The original bytes of `asset` as `(mime, bytes)`, if known and of a recognised type.
-pub fn original_bytes(
-    canvas: &CanvasWidget,
-    asset: &AssetId,
-) -> Option<(&'static str, glib::Bytes)> {
+fn original_bytes(canvas: &CanvasWidget, asset: &AssetId) -> Option<(&'static str, glib::Bytes)> {
     let bytes = canvas.asset_bytes(asset)?;
     let mime = transfer::image_mime(sniff_extension(&bytes))?;
     Some((mime, glib::Bytes::from_owned(bytes)))
