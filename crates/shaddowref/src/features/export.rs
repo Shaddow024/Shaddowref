@@ -61,6 +61,18 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
 /// Render `items` (bottom to top) at native resolution (scaled down to fit [`MAX_PX`] if
 /// needed) and write them as a PNG file. Encoding and writing run off the UI thread.
 /// Returns the frame that was rendered. Used by the export action and the IPC server.
+/// Write via a temp file in the same directory + rename, so a failed write never leaves a
+/// truncated file behind (and a symlink at `path` is replaced rather than followed).
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    let tmp = dir.join(format!(".shaddowref-export-{}.tmp", std::process::id()));
+    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 pub async fn write_png(
     canvas: &CanvasWidget,
     items: &[Item],
@@ -76,7 +88,7 @@ pub async fn write_png(
         );
     }
     let target = path.clone();
-    gio::spawn_blocking(move || std::fs::write(&target, texture.save_to_png_bytes()))
+    gio::spawn_blocking(move || write_atomic(&target, &texture.save_to_png_bytes()))
         .await
         .map_err(|_| anyhow!("the writer thread panicked"))?
         .with_context(|| format!("writing {}", path.display()))?;

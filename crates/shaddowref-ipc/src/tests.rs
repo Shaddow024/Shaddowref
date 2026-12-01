@@ -92,6 +92,14 @@ fn params_may_be_omitted_when_all_optional() {
 }
 
 #[test]
+fn unknown_params_are_rejected() {
+    // A typo must not silently turn into "arrange everything" / "save to the current file".
+    assert!(parse_request(r#"{"id":1,"method":"arrange","params":{"idz":[1]}}"#).is_err());
+    assert!(parse_request(r#"{"id":1,"method":"save","params":{"pth":"/x.shref"}}"#).is_err());
+    assert!(parse_request(r#"{"id":1,"method":"arrange","params":{"ids":[1]}}"#).is_ok());
+}
+
+#[test]
 fn every_request_roundtrips() {
     let reqs = vec![
         Request::Ping,

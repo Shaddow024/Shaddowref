@@ -5,6 +5,7 @@
 //! the width. Rows are top-aligned; `gap` separates neighbours and rows. Each candidate layout
 //! gets a [`score`] and the lowest wins (ties: the narrower candidate, so it is deterministic).
 
+use crate::board::{Item, ItemKind};
 use crate::geometry::Vec2;
 
 /// How much a fully wasted bounding box costs, relative to the aspect error (see [`score`]).
@@ -127,8 +128,62 @@ fn shelf(sizes: &[Vec2], order: &[usize], gap: f64, width: f64) -> (Vec<Vec2>, V
     (pos, Vec2::new(bound_w, y + row_h))
 }
 
+/// Which of `targets` arrange may move. Only images and notes are packed: frames and arrows
+/// stay where they are (packing them would break groupings and detach arrows). With
+/// `whole_board`, elements inside a frame (`all` is the whole board) are left alone too, so
+/// frame groups survive an "arrange everything".
+pub fn arrange_candidates(all: &[Item], targets: &[Item], whole_board: bool) -> Vec<Item> {
+    let frames: Vec<_> = all
+        .iter()
+        .filter(|i| i.as_frame().is_some())
+        .map(Item::bounds)
+        .collect();
+    let in_a_frame = |it: &Item| {
+        let b = it.bounds();
+        frames
+            .iter()
+            .any(|f| f.contains(b.min) && f.contains(b.max))
+    };
+    targets
+        .iter()
+        .filter(|i| matches!(i.kind, ItemKind::Image(_) | ItemKind::Note(_)))
+        .filter(|i| !(whole_board && in_a_frame(i)))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::board::{AssetId, Item, ItemId};
+    use crate::geometry::Rect;
+
+    fn img(id: u64, x: f64, y: f64) -> Item {
+        Item::image(
+            ItemId(id),
+            AssetId::from_bytes(b"x"),
+            Vec2::new(x, y),
+            Vec2::new(10.0, 10.0),
+        )
+    }
+
+    #[test]
+    fn arrange_skips_frames_arrows_and_framed_elements() {
+        let frame = Item::frame(
+            ItemId(0),
+            Rect::from_origin_size(Vec2::ZERO, Vec2::new(100.0, 100.0)),
+            "",
+        );
+        let inside = img(1, 10.0, 10.0);
+        let outside = img(2, 500.0, 0.0);
+        let note = Item::note(ItemId(3), Vec2::new(300.0, 0.0), "n", Vec2::new(50.0, 20.0));
+        let arrow = Item::arrow(ItemId(4), Vec2::new(200.0, 200.0), Vec2::new(250.0, 250.0));
+        let all = vec![frame, inside, outside, note, arrow];
+        let ids = |v: Vec<Item>| v.into_iter().map(|i| i.id.0).collect::<Vec<_>>();
+        assert_eq!(ids(arrange_candidates(&all, &all, true)), vec![2, 3]);
+        // An explicit selection may include framed elements, but never frames or arrows.
+        assert_eq!(ids(arrange_candidates(&all, &all, false)), vec![1, 2, 3]);
+    }
+
     use super::*;
 
     const GAP: f64 = 20.0;

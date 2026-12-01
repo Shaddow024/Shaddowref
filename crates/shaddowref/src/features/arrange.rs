@@ -15,11 +15,14 @@ pub fn run(canvas: &CanvasWidget) {
     let selection = canvas.selection();
     let whole_board = selection.len() < 2;
     // Board (z) order, so ties in the packing are stable regardless of click order.
-    let targets: Vec<Item> = canvas
-        .items()
-        .into_iter()
+    let all = canvas.items();
+    let chosen: Vec<Item> = all
+        .iter()
         .filter(|it| whole_board || selection.contains(&it.id))
+        .cloned()
         .collect();
+    // Frames and arrows stay put; a whole-board arrange also keeps framed groups intact.
+    let targets = shaddowref_core::layout::arrange_candidates(&all, &chosen, whole_board);
     let Some(geoms) = plan(&targets, view_aspect(canvas)) else {
         return;
     };

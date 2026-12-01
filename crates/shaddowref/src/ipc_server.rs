@@ -95,6 +95,13 @@ pub fn start(app: &gtk::Application, canvas: &CanvasWidget) {
         tracing::warn!("no usable XDG_RUNTIME_DIR; not starting the IPC server");
         return;
     };
+    // The socket gives full control over the board: only serve from a private directory.
+    if let Some(dir) = path.parent()
+        && let Err(e) = private_dir(dir)
+    {
+        tracing::warn!("not starting the IPC server: {e}");
+        return;
+    }
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -534,6 +541,62 @@ fn pong() -> Response {
     }
 }
 
+/// `dir` must be owned by us and not accessible to anyone else (like a proper
+/// `$XDG_RUNTIME_DIR`, mode 0700).
+fn private_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // SAFETY: getuid has no preconditions and can't fail.
+    let uid = unsafe { libc_getuid() };
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "{} is not a private directory (must be owned by uid {uid} with mode 0700)",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
+unsafe extern "C" {
+    #[link_name = "getuid"]
+    fn libc_getuid() -> u32;
+}
+
+/// Where `export_png` may write: a `.png` path that isn't the open board and doesn't
+/// replace an existing non-PNG file.
+fn export_target(mut path: PathBuf, board: Option<&Path>) -> Result<PathBuf, IpcError> {
+    let is_png = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if !is_png {
+        let mut name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        name.push(".png");
+        path.set_file_name(name);
+    }
+    if board.is_some_and(|b| b == path) {
+        return Err(invalid("refusing to export over the open board file"));
+    }
+    if path.exists() && !starts_with_png_signature(&path) {
+        return Err(invalid(format!(
+            "{} exists and isn't a PNG; refusing to overwrite it",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+/// Whether the file at `path` starts with the PNG signature (reads 8 bytes).
+fn starts_with_png_signature(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok_and(|()| head == *b"\x89PNG\r\n\x1a\n")
+}
+
 async fn execute(app: &gtk::Application, request: Request) -> Result<Response, IpcError> {
     // Ping works even without a window.
     if let Request::Ping = request {
@@ -541,7 +604,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
     }
     let canvas = window::existing_canvas(app).ok_or_else(|| failed("no board window is open"))?;
     if commits_note_edit(&request) {
-        features::notes::finish_editing(&canvas);
+        features::finish_all_editing(&canvas);
     }
     match request {
         Request::Ping => Ok(pong()),
@@ -651,7 +714,10 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             Ok(Response::Done)
         }
         Request::Arrange { ids } => {
-            let targets = targets(&canvas.items(), &ids)?;
+            let all = canvas.items();
+            let chosen = targets(&all, &ids)?;
+            let targets =
+                shaddowref_core::layout::arrange_candidates(&all, &chosen, ids.is_empty());
             let aspect = features::arrange::view_aspect(&canvas);
             if let Some(geoms) = features::arrange::plan(&targets, aspect) {
                 apply_checked(&canvas, Command::SetGeometry(geoms))?;
@@ -697,7 +763,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             Ok(Response::Done)
         }
         Request::ExportPng { path, ids } => {
-            let path = absolute(path, "path")?;
+            let path = export_target(absolute(path, "path")?, canvas.file_path().as_deref())?;
             let items = targets(&canvas.items(), &ids)?;
             if items.is_empty() {
                 return Err(invalid("the board is empty, nothing to export"));

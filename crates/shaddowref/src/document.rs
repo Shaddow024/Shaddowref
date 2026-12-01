@@ -195,7 +195,7 @@ pub fn spawn_save(canvas: &CanvasWidget, save_as: bool) {
 /// Callers must hold the busy guard.
 pub async fn confirm_discard(canvas: &CanvasWidget) -> bool {
     // A note being edited holds uncommitted text: commit it so it counts as a change.
-    crate::features::notes::finish_editing(canvas);
+    crate::features::finish_all_editing(canvas);
     if !canvas.is_dirty() {
         return true;
     }
@@ -222,7 +222,7 @@ pub fn install_close_guard(window: &gtk::ApplicationWindow, canvas: &CanvasWidge
             return glib::Propagation::Proceed;
         }
         // Commit a note that is being edited, so its text is saved/prompted like any change.
-        crate::features::notes::finish_editing(&canvas);
+        crate::features::finish_all_editing(&canvas);
         // Don't close underneath a running save/open/prompt.
         let Some(busy) = canvas.try_busy() else {
             return glib::Propagation::Stop;

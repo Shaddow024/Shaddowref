@@ -47,7 +47,7 @@ const MOUSE: &[(&str, &str)] = &[
 /// Show the help overlay, or close it if it is already open.
 pub fn show(canvas: &CanvasWidget) {
     // A note being edited would lose the keyboard to the overlay: commit it first.
-    crate::features::notes::finish_editing(canvas);
+    crate::features::finish_all_editing(canvas);
     if let Some(open) = OPEN.with(|o| o.borrow().upgrade()) {
         open.popdown();
         return;

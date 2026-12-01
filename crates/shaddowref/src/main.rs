@@ -121,7 +121,7 @@ fn ipc_cli(request: Option<&std::ffi::OsString>) -> glib::ExitCode {
     };
     let request = match shaddowref_ipc::parse_request_body(json) {
         Ok(r) => r,
-        Err(e) => return fail(format!("invalid request: {}", e.message)),
+        Err(e) => return fail(e.message),
     };
     let mut client = match shaddowref_ipc::Client::connect_default() {
         Ok(c) => c,

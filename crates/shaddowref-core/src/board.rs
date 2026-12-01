@@ -416,7 +416,12 @@ impl Item {
 
     /// World-space bounding box.
     pub fn bounds(&self) -> Rect {
-        Rect::from_origin_size(self.position, self.display_size())
+        match &self.kind {
+            // From the actual endpoints: offsets written by hand or by an agent need not be
+            // normalized to start at (0, 0).
+            ItemKind::Arrow(a) => Rect::from_origin_size(self.position + a.from, a.to - a.from),
+            _ => Rect::from_origin_size(self.position, self.display_size()),
+        }
     }
 
     /// Resized by `factor` around world point `anchor` (handle dragging). Images scale;
@@ -572,6 +577,9 @@ impl Board {
             Command::Insert(list) => {
                 let mut seen = HashSet::new();
                 for (_, it) in &list {
+                    if !it.is_valid() {
+                        return Err(BoardError::InvalidGeometry(it.id));
+                    }
                     if self.item(it.id).is_some() || !seen.insert(it.id) {
                         return Err(BoardError::DuplicateId(it.id));
                     }
@@ -605,6 +613,13 @@ impl Board {
             }
             Command::Move { ids, delta } => {
                 let indices = self.indices_of(&ids)?;
+                // Reject moves whose result isn't finite (would be saved as `null`).
+                for &i in &indices {
+                    let p = self.items[i].position + delta;
+                    if !(p.x.is_finite() && p.y.is_finite()) {
+                        return Err(BoardError::InvalidGeometry(self.items[i].id));
+                    }
+                }
                 // The inverse restores the exact old positions: `(p + d) - d` drifts in floating point.
                 let mut old = Vec::with_capacity(indices.len());
                 for &i in &indices {
@@ -1390,6 +1405,62 @@ mod tests {
         assert!(!f.can_be_replaced_by(&a));
         a.position.x += 1.0;
         assert!(Item::arrow(ItemId(1), Vec2::ZERO, Vec2::new(5.0, 5.0)).can_be_replaced_by(&a));
+    }
+
+    #[test]
+    fn moves_that_overflow_are_rejected_without_change() {
+        let mut b = three();
+        let before = b.items().to_vec();
+        let huge = Command::Move {
+            ids: vec![ItemId(0)],
+            delta: Vec2::new(1e308, 0.0),
+        };
+        b.apply(huge.clone()).unwrap();
+        assert_eq!(b.apply(huge), Err(BoardError::InvalidGeometry(ItemId(0))));
+        assert!(b.items().iter().all(Item::is_valid));
+        let mut b = three();
+        let g = Geometry {
+            id: ItemId(1),
+            position: Vec2::new(f64::NAN, 0.0),
+        };
+        assert_eq!(
+            b.apply(Command::SetGeometry(vec![g])),
+            Err(BoardError::InvalidGeometry(ItemId(1)))
+        );
+        assert_eq!(b.items(), &before[..]);
+    }
+
+    #[test]
+    fn insert_validates_items() {
+        let mut b = three();
+        let wide = Item::frame(ItemId(50), rect(-1e308, 0.0, 0.0, 10.0), "");
+        let mut wide = wide;
+        if let Some(f) = wide.as_frame_mut() {
+            f.size.x = f64::INFINITY;
+        }
+        assert_eq!(
+            b.apply(Command::Insert(vec![(0, wide)])),
+            Err(BoardError::InvalidGeometry(ItemId(50)))
+        );
+        assert_eq!(b.items().len(), 3);
+    }
+
+    #[test]
+    fn frames_with_infinite_size_are_invalid() {
+        let mut f = Item::frame(ItemId(1), rect(0.0, 0.0, 10.0, 10.0), "");
+        f.as_frame_mut().unwrap().size.x = f64::INFINITY;
+        assert!(!f.is_valid());
+    }
+
+    #[test]
+    fn arrow_bounds_follow_the_endpoints_even_if_not_normalized() {
+        let mut a = Item::arrow(ItemId(1), Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0));
+        // An editor/agent writes world-like offsets: `to` left of `position`.
+        let d = a.as_arrow_mut().unwrap();
+        d.from = Vec2::new(0.0, 0.0);
+        d.to = Vec2::new(-100.0, 50.0);
+        assert_eq!(a.bounds(), rect(-100.0, 0.0, 100.0, 50.0));
+        assert!(a.selected_by_rect(&rect(-101.0, -1.0, 102.0, 52.0)));
     }
 
     // ---- queries ----

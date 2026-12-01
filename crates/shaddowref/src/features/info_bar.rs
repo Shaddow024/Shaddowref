@@ -65,7 +65,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     help.connect_clicked(move |_| {
         if let Some(canvas) = weak.upgrade() {
             // Commit a note being edited first, so the keyboard isn't left stranded.
-            crate::features::notes::finish_editing(&canvas);
+            crate::features::finish_all_editing(&canvas);
             canvas.grab_focus();
             crate::features::help::show(&canvas);
         }
