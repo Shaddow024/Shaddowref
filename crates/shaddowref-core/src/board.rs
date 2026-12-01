@@ -40,6 +40,12 @@ impl fmt::Display for AssetId {
 pub struct Item {
     pub id: ItemId,
     pub position: Vec2,
+    /// The frame this element belongs to (moves with it, keeps it fitted). Like frames in
+    /// Blender's node editor: membership is explicit, not "whatever happens to be inside".
+    /// A reference to a frame that no longer exists is ignored (so deleting a frame and
+    /// undoing restores the grouping).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<ItemId>,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -274,6 +280,7 @@ impl Item {
         Item {
             id,
             position,
+            frame: None,
             kind: ItemKind::Image(ImageData {
                 asset,
                 size,
@@ -288,6 +295,7 @@ impl Item {
         Item {
             id,
             position,
+            frame: None,
             kind: ItemKind::Note(NoteData {
                 text: text.into(),
                 size,
@@ -305,6 +313,7 @@ impl Item {
         Item {
             id,
             position: rect.min,
+            frame: None,
             kind: ItemKind::Frame(FrameData {
                 size: rect.size(),
                 title: title.into(),
@@ -325,6 +334,7 @@ impl Item {
         Item {
             id,
             position: min,
+            frame: None,
             kind: ItemKind::Arrow(ArrowData {
                 from: from - min,
                 to: to - min,
@@ -502,7 +512,11 @@ impl Item {
 
     /// Finite position and valid kind-specific data.
     pub fn is_valid(&self) -> bool {
-        self.position.x.is_finite()
+        // Not its own frame, and frames don't belong to frames.
+        let membership_ok =
+            self.frame != Some(self.id) && (self.frame.is_none() || self.as_frame().is_none());
+        membership_ok
+            && self.position.x.is_finite()
             && self.position.y.is_finite()
             && match &self.kind {
                 ItemKind::Image(d) => d.is_valid(),
@@ -868,20 +882,15 @@ impl Board {
             .collect()
     }
 
-    /// Elements fully inside frame `id` (excluding the frame itself), bottom to top.
-    /// They move along when the frame is dragged. Empty if `id` isn't a frame.
+    /// The members of frame `id` (elements whose `frame` is `id`), bottom to top. They move
+    /// along when the frame is dragged. Empty if `id` isn't a frame.
     pub fn contents_of_frame(&self, id: ItemId) -> Vec<ItemId> {
-        let Some(frame) = self.item(id).filter(|f| f.as_frame().is_some()) else {
+        if !self.item(id).is_some_and(|f| f.as_frame().is_some()) {
             return Vec::new();
-        };
-        let fb = frame.bounds();
+        }
         self.items
             .iter()
-            .filter(|i| i.id != id)
-            .filter(|i| {
-                let b = i.bounds();
-                fb.contains(b.min) && fb.contains(b.max)
-            })
+            .filter(|i| i.id != id && i.frame == Some(id))
             .map(|i| i.id)
             .collect()
     }
@@ -998,6 +1007,7 @@ mod tests {
         Item {
             id: board.alloc_id(),
             position: Vec2::new(pos.0, pos.1),
+            frame: None,
             kind: ItemKind::Image(ImageData {
                 asset: AssetId::from_bytes(b"x"),
                 size: Vec2::new(size.0, size.1),
@@ -1529,7 +1539,7 @@ mod tests {
     }
 
     #[test]
-    fn contents_of_frame_are_fully_inside_elements() {
+    fn contents_of_frame_are_its_members_not_what_is_inside() {
         let mut b = Board::new();
         let frame = Item::frame(b.alloc_id(), rect(0.0, 0.0, 100.0, 100.0), "");
         let inside = Item::image(
@@ -1546,10 +1556,18 @@ mod tests {
         );
         let arrow = Item::arrow(b.alloc_id(), Vec2::new(5.0, 5.0), Vec2::new(50.0, 50.0));
         let (fid, iid, aid) = (frame.id, inside.id, arrow.id);
+        // Membership is explicit: `inside` is geometrically inside but not a member;
+        // `across` (partly outside) and the arrow are members.
+        let mut across = across;
+        across.frame = Some(fid);
+        let mut arrow = arrow;
+        arrow.frame = Some(fid);
+        let across_id = across.id;
         for it in [frame, inside, across, arrow] {
             b.apply(Command::AddItem(it)).unwrap();
         }
-        assert_eq!(b.contents_of_frame(fid), vec![iid, aid]);
+        assert_eq!(b.contents_of_frame(fid), vec![across_id, aid]);
+        assert!(!b.contents_of_frame(fid).contains(&iid));
         assert!(b.contents_of_frame(iid).is_empty(), "not a frame");
     }
 

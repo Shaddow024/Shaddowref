@@ -219,7 +219,10 @@ fn read_shref_with_limit<R: Read + Seek>(
         return Err(FormatError::NotABoard);
     }
 
-    let board = Board::from_items(manifest.items)?;
+    let mut items = manifest.items;
+    // Boards from before frame memberships: derive them from what's inside each frame.
+    crate::frames::assign_by_containment(&mut items);
+    let board = Board::from_items(items)?;
     let items = board.items();
     let mut assets = HashMap::new();
     for id in referenced_assets(items) {
@@ -346,6 +349,7 @@ mod tests {
         Item {
             id: ItemId(id),
             position: Vec2::new(pos.0, pos.1),
+            frame: None,
             kind: ItemKind::Image(ImageData {
                 asset: AssetId::from_bytes(bytes),
                 size: Vec2::new(640.0, 480.0),
@@ -427,6 +431,27 @@ mod tests {
     }
 
     // ---- sniffing ----
+
+    #[test]
+    fn frame_memberships_are_derived_for_older_boards() {
+        let frame = Item::frame(
+            crate::board::ItemId(0),
+            crate::geometry::Rect::from_origin_size(Vec2::ZERO, Vec2::new(1000.0, 1000.0)),
+            "F",
+        );
+        let mut img = item(1, PNG, (10.0, 10.0), 1.0);
+        img.frame = None;
+        let doc = Document {
+            items: vec![frame, img],
+            view: None,
+        };
+        let assets = HashMap::from([(AssetId::from_bytes(PNG), AssetBytes::from(PNG))]);
+        let mut cur = std::io::Cursor::new(Vec::new());
+        write_shref(&mut cur, &doc, &assets).unwrap();
+        cur.set_position(0);
+        let (back, _) = read_shref(cur).unwrap();
+        assert_eq!(back.items[1].frame, Some(crate::board::ItemId(0)));
+    }
 
     #[test]
     fn version_1_boards_are_migrated() {

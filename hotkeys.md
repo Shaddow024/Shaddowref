@@ -108,8 +108,16 @@ Resizing a note with its corner handles changes its text box (the text re-wraps)
 | `a` | Arrow tool: drag from start to end to draw an arrow (`Escape` cancels) | `arrow-tool` |
 
 Frames look like text boxes with a header band holding the title, and are drawn behind everything else.
-Click a frame's border or header to select it (clicking inside reaches its contents); dragging a frame moves
-everything fully inside it. `Return` or double-clicking the header edits the title. The title's font, size,
+They work like frames in Blender's node editor: elements are **members** of a frame.
+
+- Dragging elements onto a frame highlights it; dropping adds them to it, and the frame grows to fit.
+- Dragging members out of their frame keeps them in it (the frame grows) — press **`f` while dragging** to
+  toggle: take them out of their frame, or don't add them to the highlighted one.
+- Dragging a frame moves its members along. `space l` with only frames selected arranges each frame's
+  members inside it and fits the frame; arranging everything leaves framed elements alone.
+- `space f` with a selection makes those elements the members of the new frame.
+
+Click a frame's border or header to select it (clicking inside reaches its members). `Return` or double-clicking the header edits the title. The title's font, size,
 bold, italic and underline are set in the info bar (or with the shortcuts above), just like a note's text.
 A selected arrow shows handles on both ends; drag them to move the ends.
 
@@ -147,14 +155,17 @@ A grey placeholder shows where images will appear while they load or download.
 
 Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwise at the window center.
 
+While dragging (and in the arrow and crop tools) the top-left of the info bar shows which keys do what,
+e.g. `Shift` to keep the stacking order and `f` for frames.
+
 ## Mouse & touchpad (not rebindable yet)
 
 | Input | Action |
 |---|---|
 | Left-click image | Select it (click inside a multi-selection to select just that one) |
 | `Shift` + left-click | Toggle image in selection (a `Shift`-drag never deselects) |
-| Left-drag on image | Move the selection and bring it to the front |
-| `Shift` + left-drag on image | Move without changing the stacking order |
+| Left-drag on image | Move the selection and bring it to the front (`f` while dragging: frame in/out) |
+| `Shift` + left-drag on image (or Shift at release) | Move without changing the stacking order |
 | Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
 | Left-drag a corner handle | Scale the selection around the opposite corner |
 | Mouse wheel | Zoom at cursor |

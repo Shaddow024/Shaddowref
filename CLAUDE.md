@@ -48,6 +48,12 @@ data/                .desktop, icon, niri-example.kdl, default config
 - Elements: `board::Item { id, position, kind: ItemKind }`. Kinds so far are `Image(ImageData)` and `Note(NoteData)`; frames and arrows
   are planned as new variants. Add a kind by extending `ItemKind` plus its `is_valid`/`display_size`/`resized_about`/`can_be_replaced_by`,
   `render::draw_item`, `summary::summarize`, and the info bar. `.shref` format v2 tags items with `"type"`, and v1 files are migrated on read.
+  Frames are Blender-style: membership is explicit (`Item::frame`), frames grow to fit their members, and moving
+  a frame moves its members. The pure rules are in `shaddowref_core::frames` (fitting, `commit_move` for drag
+  drops with `Membership` Keep/Join/Leave, `arrange_in_frame`, migration by containment for older boards).
+  Text styles (font, size, bold, italic, underline) are shared by notes and frame titles: see `board::TextStyle`,
+  `Item::text_style()`/`with_text_style()`, `features/text_style.rs`, and the info-bar `text_controls.rs`.
+  The info-bar hint during drags/tools comes from `CanvasWidget::hint()`.
   Notes live in `features/notes.rs` (Pango rendering, in-place `TextView` editor; height re-fitted to the text), with pure rules in
   `shaddowref_core::notes`. The info bar (`features/info_bar.rs`, `note_controls.rs`) refreshes on `CanvasWidget::connect_state_changed`.
   The help overlay (`features/help.rs`) is generated from the keymap.

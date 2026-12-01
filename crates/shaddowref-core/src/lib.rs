@@ -7,6 +7,7 @@ pub mod crop;
 pub mod edit;
 pub mod export;
 pub mod format;
+pub mod frames;
 pub mod geometry;
 pub mod history;
 pub mod keymap;

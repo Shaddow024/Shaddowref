@@ -304,6 +304,7 @@ mod tests {
         Item {
             id: ItemId(1),
             position: Vec2::new(13.0, -7.5),
+            frame: None,
             kind: ItemKind::Image(ImageData {
                 asset: AssetId::from_bytes(b"a"),
                 size: Vec2::new(200.0, 100.0),

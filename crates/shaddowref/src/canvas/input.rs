@@ -289,6 +289,15 @@ fn install_drag(canvas: &CanvasWidget) {
                     shapes::drag_targets(&c.imp().board.borrow(), &c.selection());
                 *raise &= !has_frame;
                 c.imp().drag_ids.replace(ids);
+                // The dragged non-frame elements may join or leave frames on release.
+                let members: Vec<_> = c
+                    .selection()
+                    .into_iter()
+                    .filter(|&id| c.item(id).is_some_and(|it| it.as_frame().is_none()))
+                    .collect();
+                c.imp().drag_members.replace(members);
+                c.imp().drop_frame.set(None);
+                c.imp().frame_toggle.set(false);
             }
             Drag::Scale { .. } => {
                 c.imp().drag_ids.replace(c.selection());
@@ -331,6 +340,24 @@ fn install_drag(canvas: &CanvasWidget) {
                 imp.preview_on_top.set(raise);
                 let zoom = imp.camera.borrow().zoom();
                 imp.preview.set(Some(Preview::Move(offset / zoom)));
+                // The frame under the pointer (dragged frames excluded) is the drop target.
+                let hovered = if imp.drag_members.borrow().is_empty() {
+                    None
+                } else {
+                    let pointer = c.screen_to_world(start + offset);
+                    let board = imp.board.borrow();
+                    let dragged_frames: Vec<_> = imp
+                        .drag_ids
+                        .borrow()
+                        .iter()
+                        .copied()
+                        .filter(|&id| board.item(id).is_some_and(|it| it.as_frame().is_some()))
+                        .collect();
+                    shaddowref_core::frames::frame_at(&board, pointer, &dragged_frames)
+                };
+                if imp.drop_frame.replace(hovered) != hovered || !moved {
+                    c.notify_state_changed(); // the info bar hint
+                }
                 c.queue_draw();
             }
             Drag::Scale { anchor, corner } => {
@@ -381,11 +408,34 @@ fn install_drag(canvas: &CanvasWidget) {
                 Click::SelectOnly(id) => c.set_selection(vec![id]),
                 Click::Deselect(id) => c.toggle_selected(id),
             },
-            Drag::Move { moved: true, .. } | Drag::Scale { .. } => {
-                let raise = matches!(tool, Drag::Move { raise: true, .. });
+            Drag::Move {
+                moved: true, raise, ..
+            } => {
+                // Shift held when releasing also keeps the stacking order.
+                let shift = g
+                    .current_event_state()
+                    .contains(gdk::ModifierType::SHIFT_MASK);
+                if let Some(Preview::Move(delta)) = imp.preview.take() {
+                    let ids = imp.drag_ids.take();
+                    let members = imp.drag_members.take();
+                    let membership = c.drag_membership();
+                    let cmd = shaddowref_core::frames::commit_move(
+                        &imp.board.borrow(),
+                        &ids,
+                        &members,
+                        delta,
+                        membership,
+                        raise && !shift,
+                    );
+                    if let Some(cmd) = cmd {
+                        c.apply_command(cmd);
+                    }
+                }
+            }
+            Drag::Scale { .. } => {
                 if let Some(preview) = imp.preview.take() {
                     let ids = imp.drag_ids.take();
-                    let cmd = commit_drag(&imp.board.borrow(), &preview, &ids, raise);
+                    let cmd = commit_drag(&imp.board.borrow(), &preview, &ids, false);
                     if let Some(cmd) = cmd {
                         // Resized notes get their height re-fitted to the text, same step.
                         c.apply_command(notes::refit_command(cmd));
@@ -410,6 +460,10 @@ fn install_drag(canvas: &CanvasWidget) {
         imp.preview.set(None);
         imp.preview_on_top.set(false);
         imp.drag_ids.replace(Vec::new());
+        imp.drag_members.replace(Vec::new());
+        imp.drop_frame.set(None);
+        imp.frame_toggle.set(false);
+        c.notify_state_changed(); // clear the info bar hint
         c.queue_draw();
         let cursor = if imp.leader.get().is_held() {
             Some("grab")
@@ -437,6 +491,10 @@ fn install_drag(canvas: &CanvasWidget) {
         imp.rubber.set(None);
         c.take_sketch();
         imp.drag_ids.replace(Vec::new());
+        imp.drag_members.replace(Vec::new());
+        imp.drop_frame.set(None);
+        imp.frame_toggle.set(false);
+        c.notify_state_changed();
         c.queue_draw();
     });
 
@@ -544,6 +602,17 @@ fn install_keys(canvas: &CanvasWidget) {
         // (It handles Escape, Ctrl+Enter, Ctrl+B/U itself and lets saving through.)
         if notes::is_editing(&c) || frames::is_editing(&c) {
             return glib::Propagation::Proceed;
+        }
+        // F while moving elements: toggle joining / leaving a frame.
+        let moving = matches!(*c.imp().drag.borrow(), Drag::Move { .. });
+        if moving && (key == gdk::Key::f || key == gdk::Key::F) {
+            if !c.imp().drag_members.borrow().is_empty() {
+                let t = c.imp().frame_toggle.get();
+                c.imp().frame_toggle.set(!t);
+                c.notify_state_changed();
+                c.queue_draw();
+            }
+            return glib::Propagation::Stop;
         }
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();

@@ -59,6 +59,12 @@ pub struct CanvasWidget {
     pub drag_ids: RefCell<Vec<ItemId>>,
     /// Draw `drag_ids` above everything during the drag (they will be raised on release).
     pub preview_on_top: Cell<bool>,
+    /// Move drag: the dragged non-frame elements (they may join or leave frames).
+    pub drag_members: RefCell<Vec<ItemId>>,
+    /// Move drag: the frame under the pointer (excluding dragged frames).
+    pub drop_frame: Cell<Option<ItemId>>,
+    /// Move drag: F was pressed (odd number of times) — flips joining/leaving frames.
+    pub frame_toggle: Cell<bool>,
     /// Rubber-band rectangle in world coordinates while selecting.
     pub rubber: Cell<Option<Rect>>,
     /// Interactive crop mode (`features::crop`). Read it through `CanvasWidget::crop_session`,
@@ -331,6 +337,17 @@ impl WidgetImpl for CanvasWidget {
                 }
             }
             _ => {}
+        }
+
+        // Moving elements: highlight the frame they'll be in after the drop.
+        let moving = matches!(*self.drag.borrow(), Drag::Move { moved: true, .. });
+        if moving && let Some(f) = obj.drag_target_frame().and_then(|id| board.item(id)) {
+            let r = to_screen(f.bounds());
+            let rounded = gsk::RoundedRect::from_rect(grect(&r), 8.0);
+            snapshot.push_rounded_clip(&rounded);
+            snapshot.append_color(&accent(0.08), &grect(&r));
+            snapshot.pop();
+            snapshot.append_border(&rounded, &[3.0; 4], &[accent(0.95); 4]);
         }
 
         if let Some(r) = self.rubber.get() {

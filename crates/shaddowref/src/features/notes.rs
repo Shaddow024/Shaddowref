@@ -211,6 +211,7 @@ pub fn editing_item(canvas: &CanvasWidget) -> Option<Item> {
     Some(Item {
         id: ed.id,
         position,
+        frame: canvas.item(ed.id).and_then(|i| i.frame),
         kind: ItemKind::Note(ed.data.clone()),
     })
 }
@@ -481,6 +482,7 @@ pub fn finish_editing(canvas: &CanvasWidget) -> bool {
             canvas.apply_command(Command::AddItem(Item {
                 id,
                 position,
+                frame: None,
                 kind: ItemKind::Note(data),
             }));
             canvas.set_selection(vec![id]);

@@ -140,6 +140,7 @@ mod tests {
         Command::AddItem(Item {
             id: board.alloc_id(),
             position: Vec2::new(x, 0.0),
+            frame: None,
             kind: ItemKind::Image(ImageData {
                 asset: AssetId::from_bytes(b"a"),
                 size: Vec2::new(10.0, 10.0),

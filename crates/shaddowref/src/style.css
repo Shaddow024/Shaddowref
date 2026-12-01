@@ -137,3 +137,9 @@ popover.help-overlay .key {
 .text-controls spinbutton.text-font-size {
   min-height: 20px;
 }
+
+/* Info bar hint during drags and tools. */
+.info-bar .drag-hint {
+  color: #e5b567;
+  font-weight: bold;
+}

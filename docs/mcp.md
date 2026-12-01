@@ -104,3 +104,11 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"board_info","arguments":{}}}' \
   | ./target/release/shaddowref-mcp
 ```
+
+## Frames
+
+Frames group elements like frames in Blender's node editor: an element's `frame` field (in
+`list_elements` output) is the id of the frame it belongs to. `add_frame` with `around` makes those
+elements members and fits the frame around them; moving a frame in the app moves its members;
+`arrange` with only frame ids arranges each frame's members inside it. To change membership, set
+`frame` (or remove it) with `update_elements`.

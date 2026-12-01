@@ -4,15 +4,51 @@
 //! positions change (scale and look are kept), applied as one undo step.
 
 use crate::canvas::CanvasWidget;
-use shaddowref_core::board::{Command, Geometry, Item};
+use shaddowref_core::board::{Command, Geometry, Item, ItemId};
 use shaddowref_core::geometry::Rect;
 use shaddowref_core::layout;
 
 /// Space between packed images, in world units.
 const GAP: f64 = 20.0;
 
+/// Arranging only frames packs each frame's members inside it (and fits the frame).
+/// `None` if `ids` aren't all frames.
+pub fn plan_frames(
+    board: &shaddowref_core::board::Board,
+    ids: &[ItemId],
+    aspect: f64,
+) -> Option<Option<Command>> {
+    let all_frames = !ids.is_empty()
+        && ids
+            .iter()
+            .all(|&id| board.item(id).is_some_and(|it| it.as_frame().is_some()));
+    if !all_frames {
+        return None;
+    }
+    let cmds: Vec<Command> = ids
+        .iter()
+        .filter_map(|&id| shaddowref_core::frames::arrange_in_frame(board, id, aspect))
+        .collect();
+    Some(match cmds.len() {
+        0 => None,
+        1 => cmds.into_iter().next(),
+        _ => Some(Command::Batch(cmds)),
+    })
+}
+
 pub fn run(canvas: &CanvasWidget) {
     let selection = canvas.selection();
+    // Only frames selected: arrange inside them.
+    if let Some(cmd) = plan_frames(
+        &canvas.imp_board_snapshot(),
+        &selection,
+        view_aspect(canvas),
+    ) {
+        if let Some(cmd) = cmd {
+            canvas.apply_command(cmd);
+        }
+        return;
+    }
     let whole_board = selection.len() < 2;
     // Board (z) order, so ties in the packing are stable regardless of click order.
     let all = canvas.items();

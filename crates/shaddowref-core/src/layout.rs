@@ -130,20 +130,12 @@ fn shelf(sizes: &[Vec2], order: &[usize], gap: f64, width: f64) -> (Vec<Vec2>, V
 
 /// Which of `targets` arrange may move. Only images and notes are packed: frames and arrows
 /// stay where they are (packing them would break groupings and detach arrows). With
-/// `whole_board`, elements inside a frame (`all` is the whole board) are left alone too, so
+/// `whole_board`, members of a frame (`all` is the whole board) are left alone too, so
 /// frame groups survive an "arrange everything".
 pub fn arrange_candidates(all: &[Item], targets: &[Item], whole_board: bool) -> Vec<Item> {
-    let frames: Vec<_> = all
-        .iter()
-        .filter(|i| i.as_frame().is_some())
-        .map(Item::bounds)
-        .collect();
-    let in_a_frame = |it: &Item| {
-        let b = it.bounds();
-        frames
-            .iter()
-            .any(|f| f.contains(b.min) && f.contains(b.max))
-    };
+    let is_frame =
+        |id: crate::board::ItemId| all.iter().any(|f| f.id == id && f.as_frame().is_some());
+    let in_a_frame = |it: &Item| it.frame.is_some_and(is_frame);
     targets
         .iter()
         .filter(|i| matches!(i.kind, ItemKind::Image(_) | ItemKind::Note(_)))
@@ -173,7 +165,8 @@ mod tests {
             Rect::from_origin_size(Vec2::ZERO, Vec2::new(100.0, 100.0)),
             "",
         );
-        let inside = img(1, 10.0, 10.0);
+        let mut inside = img(1, 10.0, 10.0);
+        inside.frame = Some(ItemId(0)); // a member of the frame
         let outside = img(2, 500.0, 0.0);
         let note = Item::note(ItemId(3), Vec2::new(300.0, 0.0), "n", Vec2::new(50.0, 20.0));
         let arrow = Item::arrow(ItemId(4), Vec2::new(200.0, 200.0), Vec2::new(250.0, 250.0));

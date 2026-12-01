@@ -72,6 +72,11 @@ impl CanvasWidget {
         *self.imp().camera.borrow()
     }
 
+    /// A copy of the board (for pure planning functions in core).
+    pub fn imp_board_snapshot(&self) -> shaddowref_core::board::Board {
+        self.imp().board.borrow().clone()
+    }
+
     // ---- selection ----
 
     pub fn selection(&self) -> Vec<ItemId> {

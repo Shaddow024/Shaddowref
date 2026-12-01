@@ -37,8 +37,6 @@ const TITLE_RGBA: (f32, f32, f32, f32) = (0.93, 0.93, 0.93, 1.0);
 const MIN_TITLE_PX: f64 = 2.0;
 /// Horizontal padding of the title inside the header, relative to the title size.
 const TITLE_PAD_FACTOR: f64 = 0.5;
-/// Margin around the selection for a new frame (pixels).
-const MARGIN_PX: f64 = 32.0;
 /// Size of a new empty frame (pixels).
 const NEW_FRAME_PX: Vec2 = Vec2::new(400.0, 300.0);
 const MIN_EDITOR_WIDTH_PX: f64 = 160.0;
@@ -156,19 +154,29 @@ pub fn add(canvas: &CanvasWidget) {
     crate::features::notes::finish_editing(canvas);
     finish_editing(canvas);
     let zoom = canvas.camera().zoom();
-    let rect = match canvas.selection_world_rect() {
-        Some(sel) => shapes::frame_around(sel, MARGIN_PX / zoom),
-        None => shapes::centered_rect(
-            canvas.screen_to_world(canvas.zoom_anchor()),
-            NEW_FRAME_PX / zoom,
-        ),
+    let id = canvas.alloc_item_id();
+    // Around the selection: fitted (with the header), and the selection becomes its members.
+    let around = shaddowref_core::frames::create_around(
+        &canvas.imp_board_snapshot(),
+        id,
+        &canvas.selection(),
+        "",
+    );
+    let cmd = match around {
+        Some(cmd) => cmd,
+        None => {
+            let rect = shapes::centered_rect(
+                canvas.screen_to_world(canvas.zoom_anchor()),
+                NEW_FRAME_PX / zoom,
+            );
+            let item = Item::frame(id, rect, "");
+            if !item.is_valid() {
+                return;
+            }
+            Command::Insert(vec![(0, item)])
+        }
     };
-    let item = Item::frame(canvas.alloc_item_id(), rect, "");
-    if !item.is_valid() {
-        return;
-    }
-    let id = item.id;
-    canvas.apply_command(Command::Insert(vec![(0, item)]));
+    canvas.apply_command(cmd);
     canvas.set_selection(vec![id]);
     edit_title(canvas, id);
 }

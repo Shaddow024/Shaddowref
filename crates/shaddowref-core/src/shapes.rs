@@ -257,6 +257,8 @@ mod tests {
             v(20.0, 20.0),
         );
         let (fid, iid, oid) = (frame.id, inside.id, outside.id);
+        let mut inside = inside;
+        inside.frame = Some(fid); // a member of the frame
         for it in [frame, inside, outside] {
             b.apply(Command::AddItem(it)).unwrap();
         }

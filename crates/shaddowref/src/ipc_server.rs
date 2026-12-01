@@ -639,6 +639,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             let item = features::notes::fitted(&Item {
                 id,
                 position: at,
+                frame: None,
                 kind: ItemKind::Note(data),
             });
             apply_checked(&canvas, Command::AddItem(item))?;
@@ -649,13 +650,19 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             around,
             title,
         } => {
-            let rect = frame_rect(&canvas.items(), &around, rect)?;
             let id = canvas.alloc_item_id();
-            // Frames sit behind everything.
-            apply_checked(
-                &canvas,
-                Command::Insert(vec![(0, Item::frame(id, rect, title))]),
-            )?;
+            let cmd = if around.is_empty() {
+                let rect = frame_rect(&canvas.items(), &around, rect)?;
+                // Frames sit behind everything.
+                Command::Insert(vec![(0, Item::frame(id, rect, title))])
+            } else {
+                // Fitted around the elements, which become its members.
+                find_items(&canvas.items(), &around)?;
+                let board = canvas.imp_board_snapshot();
+                shaddowref_core::frames::create_around(&board, id, &around, &title)
+                    .ok_or_else(|| invalid("`around` has no elements a frame can hold"))?
+            };
+            apply_checked(&canvas, cmd)?;
             Ok(Response::Added { ids: vec![id] })
         }
         Request::AddArrow { from, to } => {
@@ -720,6 +727,16 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
         Request::Arrange { ids } => {
             let all = canvas.items();
             let chosen = targets(&all, &ids)?;
+            let aspect = features::arrange::view_aspect(&canvas);
+            // Only frames given: arrange inside them.
+            if let Some(cmd) =
+                features::arrange::plan_frames(&canvas.imp_board_snapshot(), &ids, aspect)
+            {
+                if let Some(cmd) = cmd {
+                    apply_checked(&canvas, cmd)?;
+                }
+                return Ok(Response::Done);
+            }
             let targets =
                 shaddowref_core::layout::arrange_candidates(&all, &chosen, ids.is_empty());
             let aspect = features::arrange::view_aspect(&canvas);

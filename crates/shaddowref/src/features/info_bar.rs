@@ -11,6 +11,8 @@ use shaddowref_core::summary::{SelectionSummary, Tri, summarize};
 
 /// The widgets the refresh closure updates.
 struct Parts {
+    /// What keys do in the current drag/tool; replaces the file name while shown.
+    hint: gtk::Label,
     file: gtk::Label,
     selection: gtk::Label,
     chips: gtk::Box,
@@ -23,6 +25,12 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     // The bar itself never takes focus; its buttons are non-focusable too. (Not
     // `set_can_focus(false)`: that would also lock out the font-size field.)
     bar.set_focusable(false);
+
+    let hint = gtk::Label::new(None);
+    hint.add_css_class("drag-hint");
+    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    hint.set_visible(false);
+    bar.append(&hint);
 
     let file = gtk::Label::new(None);
     file.add_css_class("file-name");
@@ -72,47 +80,36 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     });
     bar.append(&help);
 
-    let parts = Parts {
+    let parts = std::rc::Rc::new(Parts {
+        hint,
         file,
         selection,
         chips,
         text_controls,
-    };
+    });
     refresh(canvas, &parts);
 
-    // The bar lives as long as the window; hold only weak refs in the listener.
+    // The canvas owns this listener; the bar's widgets don't reference the canvas, so
+    // holding them here makes no cycle.
     let weak_canvas = canvas.downgrade();
-    let weak = (
-        parts.file.downgrade(),
-        parts.selection.downgrade(),
-        parts.chips.downgrade(),
-        parts.text_controls.downgrade(),
-    );
     canvas.connect_state_changed(move || {
-        let (Some(canvas), Some(file), Some(selection), Some(chips), Some(text_controls)) = (
-            weak_canvas.upgrade(),
-            weak.0.upgrade(),
-            weak.1.upgrade(),
-            weak.2.upgrade(),
-            weak.3.upgrade(),
-        ) else {
-            return;
-        };
-        refresh(
-            &canvas,
-            &Parts {
-                file,
-                selection,
-                chips,
-                text_controls,
-            },
-        );
+        if let Some(canvas) = weak_canvas.upgrade() {
+            refresh(&canvas, &parts);
+        }
     });
 
     bar.upcast()
 }
 
 fn refresh(canvas: &CanvasWidget, parts: &Parts) {
+    // During drags and tools: a hint at the top left instead of the file name.
+    let hint = canvas.hint();
+    parts.hint.set_visible(hint.is_some());
+    parts.file.set_visible(hint.is_none());
+    if let Some(h) = &hint {
+        parts.hint.set_text(h);
+    }
+
     // File name and dirty star.
     let path = canvas.file_path();
     let name = path

@@ -98,7 +98,9 @@ impl CanvasWidget {
         session: Option<crate::features::crop::CropSession>,
     ) -> Option<crate::features::crop::CropSession> {
         self.queue_draw();
-        self.imp().crop.replace(session)
+        let old = self.imp().crop.replace(session);
+        self.notify_state_changed(); // the info bar hint
+        old
     }
 
     /// Run `f` whenever the selection, the board, the file name or the dirty state may have
@@ -145,11 +147,107 @@ impl CanvasWidget {
 
     /// Turn the arrow tool on or off (crosshair cursor while on).
     pub fn set_arrow_tool(&self, on: bool) {
-        self.imp().arrow_tool.set(on);
+        let was = self.imp().arrow_tool.replace(on);
         if !self.imp().leader.get().is_held() {
             self.set_cursor_from_name(on.then_some("crosshair"));
         }
         self.queue_draw();
+        if was != on {
+            self.notify_state_changed(); // the info bar hint
+        }
+    }
+
+    /// What a move drag does to frame membership right now (see `frames::drag_membership`).
+    pub fn drag_membership(&self) -> shaddowref_core::frames::Membership {
+        shaddowref_core::frames::drag_membership(
+            self.imp().drop_frame.get(),
+            self.imp().frame_toggle.get(),
+        )
+    }
+
+    /// The frame a move drag would put the dragged elements in (for highlighting).
+    pub fn drag_target_frame(&self) -> Option<shaddowref_core::board::ItemId> {
+        use shaddowref_core::frames::{Membership, live_frame};
+        let imp = self.imp();
+        if imp.drag_members.borrow().is_empty() {
+            return None;
+        }
+        match self.drag_membership() {
+            Membership::Join(f) => Some(f),
+            Membership::Leave => None,
+            Membership::Keep => {
+                let board = imp.board.borrow();
+                let members = imp.drag_members.borrow();
+                let first = members.first().and_then(|&m| board.item(m))?;
+                live_frame(&board, first)
+            }
+        }
+    }
+
+    fn frame_title(&self, id: shaddowref_core::board::ItemId) -> String {
+        self.item(id)
+            .and_then(|f| f.as_frame().map(|f| f.title.clone()))
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| "the frame".to_owned(), |t| format!("“{t}”"))
+    }
+
+    /// A short hint for the info bar: which keys do what in the current drag or tool.
+    pub fn hint(&self) -> Option<String> {
+        use shaddowref_core::frames::{Membership, live_frame};
+        let imp = self.imp();
+        let drag = imp.drag.borrow().clone();
+        match drag {
+            input::Drag::Move {
+                moved: true, raise, ..
+            } => {
+                let mut parts = Vec::new();
+                if raise {
+                    parts.push("Shift: keep stacking order".to_owned());
+                }
+                let current = {
+                    let board = imp.board.borrow();
+                    let members = imp.drag_members.borrow();
+                    members
+                        .first()
+                        .and_then(|&m| board.item(m))
+                        .and_then(|it| live_frame(&board, it))
+                };
+                if !imp.drag_members.borrow().is_empty() {
+                    let hovered = imp.drop_frame.get();
+                    let text = match (self.drag_membership(), hovered, current) {
+                        (Membership::Join(f), _, _) if Some(f) == current => {
+                            format!("F: take out of {}", self.frame_title(f))
+                        }
+                        (Membership::Join(f), _, _) => {
+                            format!("Drop to add to {} · F: don't add", self.frame_title(f))
+                        }
+                        (Membership::Keep, _, Some(f)) => {
+                            format!("Stays in {} · F: take out", self.frame_title(f))
+                        }
+                        (Membership::Leave, Some(f), _) => {
+                            format!("F: add to {}", self.frame_title(f))
+                        }
+                        (Membership::Leave, None, Some(f)) => {
+                            format!("F: keep in {}", self.frame_title(f))
+                        }
+                        _ => String::new(),
+                    };
+                    if !text.is_empty() {
+                        parts.push(text);
+                    }
+                }
+                (!parts.is_empty()).then(|| parts.join(" · "))
+            }
+            input::Drag::Rubber { .. } => Some("Shift: add to the selection".to_owned()),
+            input::Drag::Scale { .. } => Some("Scaling around the opposite corner".to_owned()),
+            _ if imp.arrow_tool.get() => {
+                Some("Arrow: drag from start to end · Esc: cancel".to_owned())
+            }
+            _ if imp.crop.borrow().is_some() => {
+                Some("Crop: drag the frame or its handles · Enter: apply · Esc: cancel".to_owned())
+            }
+            _ => None,
+        }
     }
 
     /// Show `item` as an uncommitted shape: if an item with its id is on the board, it is
