@@ -17,7 +17,7 @@ crates/
   shaddowref-core/   pure Rust, NO gtk deps: model, Command, history, camera math, .shref format, config types
   shaddowref-ipc/    socket protocol types + client (JSON-RPC over $XDG_RUNTIME_DIR/shaddowref.sock)
   shaddowref/        the GTK app: canvas widget, import (DnD/clipboard/fetch/decode), persistence I/O, IPC server
-  shaddowref-mcp/    (later) rmcp stdio MCP server that bridges to the IPC socket
+  shaddowref-mcp/    rmcp stdio MCP server that bridges to the IPC socket (tokio is fine here)
 data/                .desktop, icon, niri-example.kdl, default config
 ```
 
@@ -67,6 +67,16 @@ data/                .desktop, icon, niri-example.kdl, default config
   `features::arrange::plan`. Paths in requests must be absolute.
   Scripting: `shaddowref --ipc '{"method":"info"}'` (a request without `id`; prints the result as JSON).
 - Logging: `tracing`. Control it with `RUST_LOG=shaddowref=debug`.
+
+### MCP server (`shaddowref-mcp`)
+
+A separate binary that speaks MCP over stdio (rmcp + tokio) and forwards each tool call to the
+running app's IPC socket, one fresh `shaddowref_ipc::Client` per call inside `spawn_blocking`.
+Tools map 1:1 to IPC `Request`s; the arg→`Request` mapping and validation are pure functions in
+`args.rs` (unit-tested), and `server/tests.rs` runs tools end-to-end against a fake socket.
+Adding an IPC request means adding a tool there too. User docs: `docs/mcp.md`.
+Register: `cargo build --release -p shaddowref-mcp && claude mcp add shaddowref -- $PWD/target/release/shaddowref-mcp`
+(the app must run with `[ipc] enabled = true`).
 
 ### Drag-and-drop (the tricky part)
 
@@ -129,8 +139,8 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
 - [x] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [x] M5 IPC: socket server + `shaddowref-ipc`
-- [ ] M6 MCP bridge: `shaddowref-mcp`
+- [x] M6 MCP bridge: `shaddowref-mcp`
 - [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, click-through mode, export PNG
 - [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay
-- [ ] Frames and arrows (new `ItemKind` variants)
+- [x] Frames and arrows (new `ItemKind` variants)
 - [ ] M8 packaging: .desktop, icon, niri snippet, optional Flatpak
