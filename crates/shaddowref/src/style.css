@@ -75,8 +75,14 @@ window.background.click-through {
 }
 
 /* Help overlay (a popover covering the window, see features/help.rs). */
+popover.help-overlay,
 popover.help-overlay > contents {
-  background-color: rgba(28, 28, 30, 0.95);
+  opacity: 1;
+}
+
+popover.help-overlay > contents {
+  background-color: #1c1c1e;
+  background-image: none;
   color: #d8d8d8;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
@@ -114,4 +120,22 @@ popover.help-overlay .key {
   background-color: rgba(229, 181, 103, 0.12);
   border-radius: 4px;
   padding: 0 5px;
+}
+
+/* Note controls in the info bar. */
+.note-controls .note-control {
+  min-width: 22px;
+  min-height: 20px;
+  padding: 0 4px;
+  color: #d8d8d8;
+}
+.note-controls .note-control:checked {
+  background-color: rgba(229, 181, 103, 0.25);
+  color: #ffffff;
+}
+.note-controls .partial {
+  opacity: 0.6;
+}
+.note-controls spinbutton.note-font-size {
+  min-height: 20px;
 }

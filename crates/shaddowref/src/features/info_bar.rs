@@ -42,6 +42,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     note_controls.add_css_class("note-controls");
     note_controls.set_widget_name("note-controls");
     note_controls.set_visible(false);
+    crate::features::note_controls::populate(canvas, &note_controls);
     bar.append(&note_controls);
 
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -139,6 +140,7 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
     parts
         .note_controls
         .set_visible(matches!(summary, SelectionSummary::Notes { .. }));
+    crate::features::note_controls::sync(&parts.note_controls, &summary);
 
     match summary {
         SelectionSummary::Empty => {

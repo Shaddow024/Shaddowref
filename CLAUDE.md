@@ -45,6 +45,12 @@ data/                .desktop, icon, niri-example.kdl, default config
   `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
 - UI state (not config): `shaddowref_core::state::UiState` in `$XDG_STATE_HOME/shaddowref/state.toml`, written by the app
   (e.g. the last image-picker folder). Config stays read-only; things the app *remembers* go here.
+- Elements: `board::Item { id, position, kind: ItemKind }`. Kinds so far are `Image(ImageData)` and `Note(NoteData)`; frames and arrows
+  are planned as new variants. Add a kind by extending `ItemKind` plus its `is_valid`/`display_size`/`resized_about`/`can_be_replaced_by`,
+  `render::draw_item`, `summary::summarize`, and the info bar. `.shref` format v2 tags items with `"type"`, and v1 files are migrated on read.
+  Notes live in `features/notes.rs` (Pango rendering, in-place `TextView` editor; height re-fitted to the text), with pure rules in
+  `shaddowref_core::notes`. The info bar (`features/info_bar.rs`, `note_controls.rs`) refreshes on `CanvasWidget::connect_state_changed`.
+  The help overlay (`features/help.rs`) is generated from the keymap.
 - Image looks: `board::Look` (quarter turns, flips, crop in normalized source coords, grayscale). The math lives in
   `shaddowref_core::crop`, and drawing in `canvas/render.rs::draw_image` (also used by PNG export). Keep them in sync:
   flip first, then rotate around the center. Self-contained features live in `crates/shaddowref/src/features/`.
@@ -118,5 +124,6 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [ ] M5 IPC: socket server + `shaddowref-ipc`
 - [ ] M6 MCP bridge: `shaddowref-mcp`
 - [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, click-through mode, export PNG
-- [ ] M7b text notes (new item kind; deferred because it touches the whole model)
+- [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay
+- [ ] Frames and arrows (new `ItemKind` variants)
 - [ ] M8 packaging: .desktop, icon, niri snippet, optional Flatpak

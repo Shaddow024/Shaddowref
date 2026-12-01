@@ -6,4 +6,5 @@ pub mod crop;
 pub mod export;
 pub mod help;
 pub mod info_bar;
+pub mod note_controls;
 pub mod notes;

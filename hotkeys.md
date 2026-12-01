@@ -108,7 +108,11 @@ frame, drag inside it to move it. `Enter` (or clicking outside the image) applie
 | `ctrl+b` | Toggle bold on the selected notes | `toggle-bold` |
 | `ctrl+u` | Toggle underline on the selected notes | `toggle-underline` |
 
-Resizing a note with its corner handles changes its text box (the text re-wraps); the font size is set in the info bar.
+While editing a note, `Enter` inserts a new line; `Escape`, `ctrl+Return` or a click outside finishes.
+Double-clicking a note also edits it. A new note that is left empty disappears.
+
+Resizing a note with its corner handles changes its text box (the text re-wraps); the font size is set in the
+info bar (spin button), together with **B** (bold) and <u>U</u> (underline) toggles.
 
 ## Help
 
