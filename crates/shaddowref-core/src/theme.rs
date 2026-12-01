@@ -86,10 +86,10 @@ pub fn css(c: Color) -> String {
     }
 }
 
-/// The default accent: a calm blue. It was already the canvas selection colour, it reads on
-/// the dark chrome, and it stays apart from the warm tones common in reference images and
-/// from the default frame/arrow colours.
-pub const DEFAULT_ACCENT: Color = Color::rgb(0x5a, 0x9a, 0xff);
+/// The default accent: a light cyan (the app icon's colour). It reads well on the dark
+/// chrome and stays apart from the warm tones common in reference images and from the
+/// default frame/arrow colours.
+pub const DEFAULT_ACCENT: Color = Color::rgb(0x85, 0xff, 0xfc);
 
 /// Every colour the UI chrome and canvas overlays use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,6 +282,6 @@ mod tests {
                 "{name} missing in {defs}"
             );
         }
-        assert!(defs.contains("@define-color accent #5a9aff;"));
+        assert!(defs.contains("@define-color accent #85fffc;"));
     }
 }

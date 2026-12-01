@@ -117,7 +117,7 @@ grid_style = "dots"           # "dots", "lines" or "none" (space g toggles)
 grid_size = 50.0              # world units between grid points (4-1000); Ctrl-drag snaps to it
 
 [theme]
-accent = "#5a9aff"            # the one highlight colour (selection, handles, keys, toggles)
+accent = "#85fffc"            # the one highlight colour (selection, handles, keys, toggles)
 
 [import]
 download_timeout_secs = 15
