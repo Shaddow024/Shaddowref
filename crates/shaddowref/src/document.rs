@@ -121,11 +121,15 @@ async fn pick_save_path(canvas: &CanvasWidget) -> Option<PathBuf> {
         .build();
     dialog.set_initial_folder(folder.as_ref());
     let file = dialog.save_future(window_of(canvas).as_ref()).await.ok()?;
-    let mut path = file.path()?;
+    Some(with_board_extension(file.path()?))
+}
+
+/// `path` with the board extension, if it has another one (or none).
+pub fn with_board_extension(mut path: PathBuf) -> PathBuf {
     if !is_board_file(&path) {
         path.set_extension(EXTENSION);
     }
-    Some(path)
+    path
 }
 
 /// Save the board (asking for a path if it has none, or if `save_as`). Returns true on success.
@@ -138,6 +142,18 @@ pub async fn save(canvas: &CanvasWidget, save_as: bool) -> bool {
             None => return false,
         },
     };
+    match save_to(canvas, path).await {
+        Ok(()) => true,
+        Err(e) => {
+            show_error(canvas, "Could not save the board", format!("{e:#}"));
+            false
+        }
+    }
+}
+
+/// Save the board to `path` without any dialogs (also used by the IPC server). Updates the
+/// dirty state, title, recovery and recent list like any save. Callers must hold the busy guard.
+pub async fn save_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
     let snap = canvas.snapshot();
     let (generation, revision) = (snap.generation, snap.revision);
     // Save through symlinks to the real file (the atomic rename would replace the link itself).
@@ -153,20 +169,10 @@ pub async fn save(canvas: &CanvasWidget, save_as: bool) -> bool {
             if canvas.mark_saved(generation, revision, path) && !canvas.is_dirty() {
                 release_recovery(canvas);
             }
-            true
+            Ok(())
         }
-        Ok(Err(e)) => {
-            show_error(canvas, "Could not save the board", e);
-            false
-        }
-        Err(_) => {
-            show_error(
-                canvas,
-                "Could not save the board",
-                "the save thread panicked",
-            );
-            false
-        }
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err(anyhow::anyhow!("the save thread panicked")),
     }
 }
 
@@ -260,6 +266,27 @@ fn load_and_decode(path: &Path, max_dim: u32) -> Result<Loaded, format::FormatEr
 /// so no edits can be made that the load would then silently replace.
 /// Callers must hold the busy guard.
 async fn open_path(canvas: &CanvasWidget, path: PathBuf, recovered: bool) -> bool {
+    match load_into(canvas, path.clone(), recovered).await {
+        Ok(()) => true,
+        Err(e) => {
+            show_error(
+                canvas,
+                &format!("Could not open {}", path.display()),
+                format!("{e:#}"),
+            );
+            false
+        }
+    }
+}
+
+/// Load a board file into the canvas without dialogs or an unsaved-changes check (also used
+/// by the IPC server). Input is disabled while loading so no edits can be made that the load
+/// would then silently replace. Callers must hold the busy guard.
+pub async fn load_into(
+    canvas: &CanvasWidget,
+    path: PathBuf,
+    recovered: bool,
+) -> anyhow::Result<()> {
     let max_dim = canvas.config().import.max_image_dimension;
     let source = path.clone();
     canvas.set_sensitive(false);
@@ -280,20 +307,10 @@ async fn open_path(canvas: &CanvasWidget, path: PathBuf, recovered: bool) -> boo
                 // We now protect this content; our autosaves may overwrite the file.
                 canvas.set_owns_recovery(true);
             }
-            true
+            Ok(())
         }
-        Ok(Err(e)) => {
-            show_error(canvas, &format!("Could not open {}", path.display()), e);
-            false
-        }
-        Err(_) => {
-            show_error(
-                canvas,
-                "Could not open the board",
-                "the loader thread panicked",
-            );
-            false
-        }
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err(anyhow::anyhow!("the loader thread panicked")),
     }
 }
 

@@ -59,6 +59,13 @@ data/                .desktop, icon, niri-example.kdl, default config
   The app keeps the original bytes of every image in `CanvasWidget.assets` (needed for saving).
   Autosave only ever writes the recovery file `$XDG_STATE_HOME/shaddowref/recovery.shref`, never the user's file.
   It is offered for restore on a plain start.
+- IPC (`ipc_server.rs`, protocol in `shaddowref-ipc`): JSON lines over `$XDG_RUNTIME_DIR/shaddowref.sock` (mode 0600),
+  started by the primary instance if `[ipc] enabled`. A socket another process answers on is left alone; a stale one is
+  replaced; ours is removed on shutdown. An accept thread plus one thread per connection forward requests over
+  `async-channel` to a main-loop future that runs them one at a time, in order, through `apply_command` (undoable).
+  Dialog-free helpers it uses: `document::save_to`/`load_into`, `import::load_source`, `features::export::render`/`write_png`,
+  `features::arrange::plan`. Paths in requests must be absolute.
+  Scripting: `shaddowref --ipc '{"method":"info"}'` (a request without `id`; prints the result as JSON).
 - Logging: `tracing`. Control it with `RUST_LOG=shaddowref=debug`.
 
 ### Drag-and-drop (the tricky part)
@@ -121,7 +128,7 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M2 import: DnD inspector, file/portal/browser drops, Ctrl+V, open dialog
 - [x] M3 editing: hit-test, selection, rubber band, move/scale, z-order, delete, undo/redo
 - [x] M4 persistence: `.shref` save/load, autosave, open from CLI
-- [ ] M5 IPC: socket server + `shaddowref-ipc`
+- [x] M5 IPC: socket server + `shaddowref-ipc`
 - [ ] M6 MCP bridge: `shaddowref-mcp`
 - [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, click-through mode, export PNG
 - [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay

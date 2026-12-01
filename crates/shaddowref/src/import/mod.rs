@@ -303,6 +303,91 @@ pub async fn resolve(p: Payloads, cfg: &ImportConfig) -> Vec<LoadedImage> {
     Vec::new()
 }
 
+/// One image to load by an explicit request (IPC), as opposed to a drop or paste.
+pub enum Source {
+    /// A local file (absolute path).
+    Path(std::path::PathBuf),
+    /// An `http(s)://`, `file://` or `data:image/…;base64,` URL.
+    Url(String),
+    /// Base64-encoded file bytes (whitespace is ignored).
+    Base64(String),
+}
+
+/// Why a [`Source`] couldn't be loaded.
+#[derive(Debug)]
+pub enum SourceError {
+    /// The request itself is unusable (unsupported URL scheme, bad base64, relative path).
+    Invalid(String),
+    /// The local file doesn't exist.
+    NotFound(String),
+    /// Reading, downloading or decoding failed.
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SourceError::Invalid(m) | SourceError::NotFound(m) => f.write_str(m),
+            SourceError::Failed(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+fn load_source_blocking(source: Source, cfg: &ImportConfig) -> Result<LoadedImage, SourceError> {
+    use base64::Engine as _;
+    let bytes = match source {
+        Source::Path(path) => {
+            if !path.is_absolute() {
+                return Err(SourceError::Invalid(format!(
+                    "image path must be absolute: {}",
+                    path.display()
+                )));
+            }
+            match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(SourceError::NotFound(format!(
+                        "no such file: {}",
+                        path.display()
+                    )));
+                }
+                Err(e) => {
+                    return Err(SourceError::Failed(
+                        anyhow::Error::new(e).context(format!("reading {}", path.display())),
+                    ));
+                }
+            }
+        }
+        Source::Url(url) => {
+            let target = payload::classify(&url).ok_or_else(|| {
+                SourceError::Invalid(format!(
+                    "unsupported URL (use http(s)://, file:// or data:image/…;base64,): {url}"
+                ))
+            })?;
+            return load_target(&target, cfg).map_err(SourceError::Failed);
+        }
+        Source::Base64(data) => {
+            let compact: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+            base64::engine::general_purpose::STANDARD
+                .decode(compact)
+                .map_err(|e| SourceError::Invalid(format!("invalid base64: {e}")))?
+        }
+    };
+    decode_bytes(bytes, cfg).map_err(SourceError::Failed)
+}
+
+/// Load and decode one image on a worker thread (never blocks the UI thread).
+pub async fn load_source(source: Source, cfg: &ImportConfig) -> Result<LoadedImage, SourceError> {
+    let cfg = cfg.clone();
+    gio::spawn_blocking(move || load_source_blocking(source, &cfg))
+        .await
+        .unwrap_or_else(|_| {
+            Err(SourceError::Failed(anyhow::anyhow!(
+                "the loader thread panicked"
+            )))
+        })
+}
+
 /// Paste from the clipboard, centered on the pointer (or the view center).
 pub fn paste(canvas: &CanvasWidget) {
     let clipboard = canvas.clipboard();
@@ -387,4 +472,69 @@ pub fn load_files(canvas: &CanvasWidget, files: Vec<gio::File>) {
             canvas.frame_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    fn png() -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn load(source: Source) -> Result<LoadedImage, SourceError> {
+        load_source_blocking(source, &ImportConfig::default())
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn loads_base64_with_whitespace() {
+        let data = b64(&png());
+        let spaced = format!("{}\n {}", &data[..10], &data[10..]);
+        let img = load(Source::Base64(spaced)).unwrap();
+        assert_eq!((img.decoded.width, img.decoded.height), (3, 2));
+        assert_eq!(img.asset, AssetId::from_bytes(&png()));
+    }
+
+    #[test]
+    fn loads_data_urls_and_files() {
+        let data = b64(&png());
+        assert!(load(Source::Url(format!("data:image/png;base64,{data}"))).is_ok());
+
+        let path = std::env::temp_dir().join(format!("shref-import-{}.png", std::process::id()));
+        std::fs::write(&path, png()).unwrap();
+        assert!(load(Source::Path(path.clone())).is_ok());
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(
+            load(Source::Path(path)),
+            Err(SourceError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_bad_sources() {
+        assert!(matches!(
+            load(Source::Path("rel/a.png".into())),
+            Err(SourceError::Invalid(_))
+        ));
+        assert!(matches!(
+            load(Source::Url("ftp://x/a.png".into())),
+            Err(SourceError::Invalid(_))
+        ));
+        assert!(matches!(
+            load(Source::Base64("***".into())),
+            Err(SourceError::Invalid(_))
+        ));
+        assert!(matches!(
+            load(Source::Base64(b64(b"hello"))),
+            Err(SourceError::Failed(_))
+        ));
+    }
 }
