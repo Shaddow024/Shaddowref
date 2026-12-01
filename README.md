@@ -109,6 +109,8 @@ shaddowref --print-default-config > ~/.config/shaddowref/config.toml
 background = "#1e1e1e"        # "#rrggbb" or "#rrggbbaa"
 zoom_speed = 1.15             # zoom per wheel step (> 1.0, <= 4.0)
 smooth_scaling = true         # false = nearest neighbour (pixel art)
+grid_style = "dots"           # "dots", "lines" or "none" (space g toggles)
+grid_size = 50.0              # world units between grid points (4-1000); Ctrl-drag snaps to it
 
 [import]
 download_timeout_secs = 15

@@ -136,6 +136,34 @@ const HANDLE_HIT_RADIUS: f64 = 10.0;
 /// Smallest scale factor a single handle drag may apply.
 const MIN_DRAG_SCALE: f64 = 0.02;
 
+/// The world move delta for a pointer `offset` (screen pixels) of the current move drag;
+/// with `snap` (Ctrl held), adjusted so the dragged items' top-left lands on the grid.
+fn move_delta(c: &CanvasWidget, offset: Vec2, snap: bool) -> Vec2 {
+    let imp = c.imp();
+    let delta = offset / imp.camera.borrow().zoom();
+    match imp.move_origin.get() {
+        Some(origin) if snap => {
+            let size = imp.config.borrow().canvas.grid_size;
+            shaddowref_core::grid::snap_delta(origin, delta, size)
+        }
+        _ => delta,
+    }
+}
+
+/// Re-show the move preview for the last pointer offset (e.g. after Ctrl changed).
+fn refresh_move_preview(c: &CanvasWidget, snap: bool) {
+    let imp = c.imp();
+    if matches!(imp.preview.get(), Some(Preview::Move(_))) {
+        let delta = move_delta(c, imp.move_offset.get(), snap);
+        imp.preview.set(Some(Preview::Move(delta)));
+        c.queue_draw();
+    }
+}
+
+fn ctrl_held(state: gdk::ModifierType) -> bool {
+    state.contains(gdk::ModifierType::CONTROL_MASK)
+}
+
 impl CanvasWidget {
     /// The selection corner handle under screen point `p`, if any.
     /// A lone selected arrow has endpoint handles instead.
@@ -288,6 +316,9 @@ fn install_drag(canvas: &CanvasWidget) {
                 let (ids, has_frame) =
                     shapes::drag_targets(&c.imp().board.borrow(), &c.selection());
                 *raise &= !has_frame;
+                let origin = c.imp().board.borrow().bounds_of(&ids).map(|r| r.min);
+                c.imp().move_origin.set(origin);
+                c.imp().move_offset.set(Vec2::ZERO);
                 c.imp().drag_ids.replace(ids);
                 // The dragged non-frame elements may join or leave frames on release.
                 let members: Vec<_> = c
@@ -338,8 +369,9 @@ fn install_drag(canvas: &CanvasWidget) {
                 });
                 // Show the dragged images on top while moving if they'll be raised.
                 imp.preview_on_top.set(raise);
-                let zoom = imp.camera.borrow().zoom();
-                imp.preview.set(Some(Preview::Move(offset / zoom)));
+                imp.move_offset.set(offset);
+                let delta = move_delta(&c, offset, ctrl_held(g.current_event_state()));
+                imp.preview.set(Some(Preview::Move(delta)));
                 // The frame under the pointer (dragged frames excluded) is the drop target.
                 let hovered = if imp.drag_members.borrow().is_empty() {
                     None
@@ -412,10 +444,11 @@ fn install_drag(canvas: &CanvasWidget) {
                 moved: true, raise, ..
             } => {
                 // Shift held when releasing also keeps the stacking order.
-                let shift = g
-                    .current_event_state()
-                    .contains(gdk::ModifierType::SHIFT_MASK);
-                if let Some(Preview::Move(delta)) = imp.preview.take() {
+                let state = g.current_event_state();
+                let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+                if let Some(Preview::Move(_)) = imp.preview.take() {
+                    // Same rule as the preview, with the final offset and Ctrl state.
+                    let delta = move_delta(&c, Vec2::new(ox, oy), ctrl_held(state));
                     let ids = imp.drag_ids.take();
                     let members = imp.drag_members.take();
                     let membership = c.drag_membership();
@@ -463,6 +496,8 @@ fn install_drag(canvas: &CanvasWidget) {
         imp.drag_members.replace(Vec::new());
         imp.drop_frame.set(None);
         imp.frame_toggle.set(false);
+        imp.move_origin.set(None);
+        imp.move_offset.set(Vec2::ZERO);
         c.notify_state_changed(); // clear the info bar hint
         c.queue_draw();
         let cursor = if imp.leader.get().is_held() {
@@ -619,6 +654,11 @@ fn install_keys(canvas: &CanvasWidget) {
             c.queue_draw();
             return glib::Propagation::Stop;
         }
+        // Ctrl pressed while moving: snap the preview right away (not only on the next motion).
+        if moving && matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+            refresh_move_preview(&c, true);
+            return glib::Propagation::Stop;
+        }
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();
         if !leader.is_open() && key == gdk::Key::Escape && arrows::tool_active(&c) {
@@ -670,6 +710,13 @@ fn install_keys(canvas: &CanvasWidget) {
     });
     let w = canvas.downgrade();
     keys.connect_key_released(move |_, key, _, _| {
+        if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R)
+            && let Some(c) = w.upgrade()
+            && matches!(*c.imp().drag.borrow(), Drag::Move { moved: true, .. })
+        {
+            refresh_move_preview(&c, false);
+            return;
+        }
         if key == gdk::Key::space
             && let Some(c) = w.upgrade()
         {

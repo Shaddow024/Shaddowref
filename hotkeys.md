@@ -162,8 +162,8 @@ A grey placeholder shows where images will appear while they load or download.
 
 Keyboard zoom is anchored at the mouse pointer if it is over the canvas, otherwise at the window center.
 
-While dragging (and in the arrow and crop tools) the top-left of the info bar shows which keys do what,
-e.g. `Shift` to keep the stacking order and `f` for frames.
+While dragging (and in the arrow and crop tools) the right side of the info bar shows which keys do what,
+e.g. `Ctrl` to snap to the grid, `Shift` to keep the stacking order and `f` for frames.
 
 ## Mouse & touchpad (not rebindable yet)
 
@@ -173,6 +173,7 @@ e.g. `Shift` to keep the stacking order and `f` for frames.
 | `Shift` + left-click | Toggle image in selection (a `Shift`-drag never deselects) |
 | Left-drag on image | Move the selection and bring it to the front (`f` while dragging: frame in/out) |
 | `Shift` + left-drag on image (or Shift at release) | Move without changing the stacking order |
+| `Ctrl` while moving | Snap the selection's top-left corner to the grid (`grid_size`, works with the grid hidden) |
 | Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
 | Left-drag a corner handle | Scale the selection around the opposite corner |
 | Mouse wheel | Zoom at cursor |

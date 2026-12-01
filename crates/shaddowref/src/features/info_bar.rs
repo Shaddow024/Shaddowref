@@ -11,7 +11,7 @@ use shaddowref_core::summary::{SelectionSummary, Tri, summarize};
 
 /// The widgets the refresh closure updates.
 struct Parts {
-    /// What keys do in the current drag/tool; replaces the file name while shown.
+    /// What keys do in the current drag/tool (right side, before the `?` button).
     hint: gtk::Label,
     file: gtk::Label,
     selection: gtk::Label,
@@ -25,12 +25,6 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     // The bar itself never takes focus; its buttons are non-focusable too. (Not
     // `set_can_focus(false)`: that would also lock out the font-size field.)
     bar.set_focusable(false);
-
-    let hint = gtk::Label::new(None);
-    hint.add_css_class("drag-hint");
-    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    hint.set_visible(false);
-    bar.append(&hint);
 
     let file = gtk::Label::new(None);
     file.add_css_class("file-name");
@@ -60,6 +54,13 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     bar.append(&spacer);
+
+    let hint = gtk::Label::new(None);
+    hint.add_css_class("drag-hint");
+    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    hint.set_xalign(1.0);
+    hint.set_visible(false);
+    bar.append(&hint);
 
     let help = gtk::Button::with_label("?");
     help.add_css_class("flat");
@@ -102,10 +103,9 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
 }
 
 fn refresh(canvas: &CanvasWidget, parts: &Parts) {
-    // During drags and tools: a hint at the top left instead of the file name.
+    // During drags and tools: a hint at the top right.
     let hint = canvas.hint();
     parts.hint.set_visible(hint.is_some());
-    parts.file.set_visible(hint.is_none());
     if let Some(h) = &hint {
         parts.hint.set_text(h);
     }
