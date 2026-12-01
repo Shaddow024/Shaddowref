@@ -143,3 +143,8 @@ popover.help-overlay .key {
   color: #e5b567;
   font-weight: bold;
 }
+
+.leader-menu separator {
+  background-color: #3a3a3d;
+  min-height: 1px;
+}

@@ -17,31 +17,38 @@ pub fn build(entries: &[(KeyCombo, Action)]) -> gtk::Widget {
     panel.append(&title);
 
     // Board actions first, then a separator and the file actions (new, open, save, export …).
+    // One grid, so the key column lines up across both groups.
     let (files, board): (Vec<_>, Vec<_>) = entries.iter().partition(|(_, a)| a.is_file_action());
-    panel.append(&rows(&board));
-    if !files.is_empty() {
-        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-        sep.set_margin_top(6);
-        sep.set_margin_bottom(6);
-        panel.append(&sep);
-        panel.append(&rows(&files));
-    }
-    panel.upcast()
-}
-
-fn rows(entries: &[&(KeyCombo, Action)]) -> gtk::Grid {
     let grid = gtk::Grid::builder()
         .column_spacing(14)
         .row_spacing(3)
         .build();
-    for (row, (combo, action)) in entries.iter().enumerate() {
-        let key = gtk::Label::new(Some(&combo.to_string()));
-        key.add_css_class("key");
-        key.set_xalign(0.0);
-        let desc = gtk::Label::new(Some(action.description()));
-        desc.set_xalign(0.0);
-        grid.attach(&key, 0, row as i32, 1, 1);
-        grid.attach(&desc, 1, row as i32, 1, 1);
+    let mut row = 0;
+    for (combo, action) in &board {
+        add_row(&grid, row, combo, *action);
+        row += 1;
     }
-    grid
+    if !files.is_empty() && !board.is_empty() {
+        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+        sep.set_margin_top(4);
+        sep.set_margin_bottom(4);
+        grid.attach(&sep, 0, row, 2, 1);
+        row += 1;
+    }
+    for (combo, action) in &files {
+        add_row(&grid, row, combo, *action);
+        row += 1;
+    }
+    panel.append(&grid);
+    panel.upcast()
+}
+
+fn add_row(grid: &gtk::Grid, row: i32, combo: &KeyCombo, action: Action) {
+    let key = gtk::Label::new(Some(&combo.to_string()));
+    key.add_css_class("key");
+    key.set_xalign(0.0);
+    let desc = gtk::Label::new(Some(action.description()));
+    desc.set_xalign(0.0);
+    grid.attach(&key, 0, row, 1, 1);
+    grid.attach(&desc, 1, row, 1, 1);
 }
