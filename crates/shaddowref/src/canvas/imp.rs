@@ -19,6 +19,8 @@ use std::path::PathBuf;
 const DROP_BORDER_WIDTH: f32 = 3.0;
 /// Side length of selection corner handles (pixels).
 pub const HANDLE_SIZE: f64 = 9.0;
+/// Extra margin when culling items outside the view (pixels).
+const CULL_SLACK_PX: f64 = 48.0;
 const ACCENT: (f32, f32, f32) = (0.35, 0.6, 1.0);
 
 fn accent(alpha: f32) -> gdk::RGBA {
@@ -119,6 +121,12 @@ pub struct CanvasWidget {
     pub menu: RefCell<Option<gtk::Widget>>,
     /// The in-place note editor (child widget), while a note is being edited.
     pub note_editor: RefCell<Option<crate::features::notes::Editor>>,
+    /// The in-place frame title editor (child widget), while a frame title is being edited.
+    pub frame_title_editor: RefCell<Option<crate::features::frames::TitleEditor>>,
+    /// Arrow tool (`features::arrows`): the next primary drag draws an arrow.
+    pub arrow_tool: Cell<bool>,
+    /// An uncommitted shape shown while dragging (see `CanvasWidget::set_sketch`).
+    pub sketch: RefCell<Option<Item>>,
     /// Grey boxes marking where in-flight imports will land (world rects). Transient UI state.
     pub placeholders: RefCell<Vec<(u64, Rect)>>,
     pub next_placeholder: Cell<u64>,
@@ -168,6 +176,9 @@ impl ObjectImpl for CanvasWidget {
         if let Some(editor) = self.note_editor.take() {
             editor.close();
         }
+        if let Some(editor) = self.frame_title_editor.take() {
+            editor.close();
+        }
     }
 }
 
@@ -194,6 +205,7 @@ impl WidgetImpl for CanvasWidget {
             menu.size_allocate(&gtk::Allocation::new(width - w, height - h, w, h), -1);
         }
         crate::features::notes::allocate_editor(&self.obj());
+        crate::features::frames::allocate_editor(&self.obj());
         if self.pending_frame.get() && width > 0 && height > 0 {
             self.obj().frame_all();
         }
@@ -240,12 +252,6 @@ impl WidgetImpl for CanvasWidget {
                 it
             }
         };
-        let shown = |item: &Item| -> Rect {
-            match preview {
-                Some(p) if drag_ids.contains(&item.id) => previewed(p, item).bounds(),
-                _ => item.bounds(),
-            }
-        };
         let to_screen = |r: Rect| -> Rect {
             Rect::from_origin_size(camera.world_to_screen(r.min), r.size() * camera.zoom())
         };
@@ -265,6 +271,25 @@ impl WidgetImpl for CanvasWidget {
                     .iter()
                     .filter(|i| on_top && drag_ids.contains(&i.id)),
             );
+        // An uncommitted shape (arrow being drawn, endpoint being dragged).
+        let sketch = self.sketch.borrow();
+        // The frame whose title is being edited (its entry shows the title).
+        let title_editing = crate::features::frames::editing_id(&obj);
+        // Cull with some slack: arrowheads and frame titles reach a bit outside the bounds.
+        let slack = Vec2::new(CULL_SLACK_PX, CULL_SLACK_PX) / camera.zoom();
+        let visible = Rect {
+            min: visible.min - slack,
+            max: visible.max + slack,
+        };
+        let shown_item = |item: &Item| -> Item {
+            if let Some(s) = sketch.as_ref().filter(|s| s.id == item.id) {
+                return s.clone();
+            }
+            match preview {
+                Some(p) if drag_ids.contains(&item.id) => previewed(p, item),
+                _ => item.clone(),
+            }
+        };
         for item in draw_order {
             if crop.as_ref().is_some_and(|s| s.id == item.id) {
                 continue;
@@ -272,14 +297,22 @@ impl WidgetImpl for CanvasWidget {
             if editing.as_ref().is_some_and(|e| e.id == item.id) {
                 continue; // drawn on top below
             }
-            let shown_item = match preview {
-                Some(p) if drag_ids.contains(&item.id) => previewed(p, item),
-                _ => item.clone(),
-            };
+            let mut shown_item = shown_item(item);
             if !shown_item.bounds().intersects(&visible) {
                 continue;
             }
+            if title_editing == Some(item.id)
+                && let Some(f) = shown_item.as_frame_mut()
+            {
+                f.title.clear();
+            }
+            if crop.is_none() && selection.contains(&item.id) && item.as_arrow().is_some() {
+                crate::features::arrows::draw_highlight(snapshot, &shown_item, &camera);
+            }
             super::render::draw_item(snapshot, &shown_item, &textures, &camera, filter);
+        }
+        if let Some(s) = sketch.as_ref().filter(|s| board.item(s.id).is_none()) {
+            super::render::draw_item(snapshot, s, &textures, &camera, filter);
         }
 
         if let Some(item) = &editing {
@@ -296,29 +329,39 @@ impl WidgetImpl for CanvasWidget {
             );
         }
 
-        // Selection: per-item outlines, then the group box with corner handles.
-        let selected: Vec<Rect> = board
+        // Selection: per-item outlines (arrows are highlighted along their line above), then
+        // the group box with corner handles, or endpoint handles for a lone arrow.
+        let selected_items: Vec<Item> = board
             .items()
             .iter()
             .filter(|i| crop.is_none() && selection.contains(&i.id))
-            .map(|i| to_screen(shown(i)))
+            .map(&shown_item)
             .collect();
-        for r in &selected {
-            outline(snapshot, r, 1.5, accent(1.0));
+        for it in selected_items.iter().filter(|i| i.as_arrow().is_none()) {
+            outline(snapshot, &to_screen(it.bounds()), 1.5, accent(1.0));
         }
-        if let Some(group) = selected.iter().copied().reduce(|a, b| a.union(&b))
-            && self.rubber.get().is_none()
-        {
-            if selected.len() > 1 {
-                outline(snapshot, &group, 1.0, accent(0.6));
+        let group = selected_items
+            .iter()
+            .map(|i| to_screen(i.bounds()))
+            .reduce(|a, b| a.union(&b));
+        match (&selected_items[..], group) {
+            _ if self.rubber.get().is_some() => {}
+            ([arrow], _) if arrow.as_arrow().is_some() => {
+                crate::features::arrows::draw_handles(snapshot, arrow, &camera);
             }
-            for c in Corner::ALL {
-                let center = c.of(&group);
-                let h = Vec2::new(HANDLE_SIZE, HANDLE_SIZE);
-                let r = Rect::from_origin_size(center - h / 2.0, h);
-                snapshot.append_color(&gdk::RGBA::WHITE, &grect(&r));
-                outline(snapshot, &r, 1.0, accent(1.0));
+            (_, Some(group)) => {
+                if selected_items.len() > 1 {
+                    outline(snapshot, &group, 1.0, accent(0.6));
+                }
+                for c in Corner::ALL {
+                    let center = c.of(&group);
+                    let h = Vec2::new(HANDLE_SIZE, HANDLE_SIZE);
+                    let r = Rect::from_origin_size(center - h / 2.0, h);
+                    snapshot.append_color(&gdk::RGBA::WHITE, &grect(&r));
+                    outline(snapshot, &r, 1.0, accent(1.0));
+                }
             }
+            _ => {}
         }
 
         if let Some(r) = self.rubber.get() {
@@ -351,6 +394,9 @@ impl WidgetImpl for CanvasWidget {
 
         if let Some(view) = crate::features::notes::editor_view(&obj) {
             obj.snapshot_child(&view, snapshot);
+        }
+        if let Some(entry) = crate::features::frames::editor_widget(&obj) {
+            obj.snapshot_child(&entry, snapshot);
         }
 
         if click_through {

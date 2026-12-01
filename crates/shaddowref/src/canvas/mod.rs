@@ -19,9 +19,9 @@ use shaddowref_core::leader::Leader;
 
 /// Gap between images placed side by side on import (world units).
 const PLACEMENT_GAP: f64 = 20.0;
-/// Screen-space margin around content for "frame all" (pixels).
 /// How close (screen pixels) a click must be to a thin element (frame border, arrow).
 const HIT_TOLERANCE_PX: f64 = 6.0;
+/// Screen-space margin around content for "frame all" (pixels).
 const FRAME_MARGIN: f64 = 40.0;
 /// On-screen size of a loading placeholder (pixels).
 const PLACEHOLDER_SIZE: Vec2 = Vec2::new(240.0, 160.0);
@@ -140,6 +140,39 @@ impl CanvasWidget {
         &self.imp().note_editor
     }
 
+    /// The in-place frame title editor (`features::frames`), if a title is being edited.
+    pub(crate) fn frame_title_editor(
+        &self,
+    ) -> &std::cell::RefCell<Option<crate::features::frames::TitleEditor>> {
+        &self.imp().frame_title_editor
+    }
+
+    /// Whether the arrow tool (`features::arrows`) is active.
+    pub fn arrow_tool(&self) -> bool {
+        self.imp().arrow_tool.get()
+    }
+
+    /// Turn the arrow tool on or off (crosshair cursor while on).
+    pub fn set_arrow_tool(&self, on: bool) {
+        self.imp().arrow_tool.set(on);
+        if !self.imp().leader.get().is_held() {
+            self.set_cursor_from_name(on.then_some("crosshair"));
+        }
+        self.queue_draw();
+    }
+
+    /// Show `item` as an uncommitted shape: if an item with its id is on the board, it is
+    /// drawn in that item's place; otherwise on top (e.g. an arrow being drawn).
+    pub fn set_sketch(&self, item: Option<shaddowref_core::board::Item>) {
+        self.imp().sketch.replace(item);
+        self.queue_draw();
+    }
+
+    pub fn take_sketch(&self) -> Option<shaddowref_core::board::Item> {
+        self.queue_draw();
+        self.imp().sketch.take()
+    }
+
     /// A fresh item id (for items added later through a command).
     pub fn alloc_item_id(&self) -> shaddowref_core::board::ItemId {
         self.imp().board.borrow_mut().alloc_id()
@@ -152,7 +185,14 @@ impl CanvasWidget {
             menu.set_visible(leader.is_open());
         }
         if old.is_held() != leader.is_held() {
-            self.set_cursor_from_name(leader.is_held().then_some("grab"));
+            let cursor = if leader.is_held() {
+                Some("grab")
+            } else if self.arrow_tool() {
+                Some("crosshair")
+            } else {
+                None
+            };
+            self.set_cursor_from_name(cursor);
         }
     }
 
@@ -273,7 +313,12 @@ impl CanvasWidget {
             Action::ExportPng => crate::features::export::run(self),
             Action::ToggleClickThrough => crate::features::click_through::toggle(self),
             Action::AddNote => crate::features::notes::add(self),
-            Action::EditNote => crate::features::notes::edit(self),
+            // Return: a lone selected frame gets its title edited, otherwise notes.
+            Action::EditNote => {
+                if !crate::features::frames::edit_selected(self) {
+                    crate::features::notes::edit(self)
+                }
+            }
             Action::ToggleBold => crate::features::notes::toggle_bold(self),
             Action::ToggleUnderline => crate::features::notes::toggle_underline(self),
             Action::ShowHelp => crate::features::help::show(self),

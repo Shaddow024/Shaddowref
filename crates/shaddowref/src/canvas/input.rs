@@ -6,12 +6,16 @@
 //! - Middle-drag, or Space + left-drag: pan
 //! - Double-click a note: edit it in place (`features::notes`); while editing, the canvas
 //!   ignores keys and a primary click outside the note finishes the edit
+//! - Double-click a frame's border/title: edit its title (`features::frames`), same rules
+//! - Dragging a frame also moves everything fully inside it, and never raises
+//! - Arrow tool (`features::arrows`): left-drag draws an arrow; Escape leaves the tool.
+//!   A lone selected arrow has endpoint handles instead of corner handles
 //! - Crop mode (`features::crop`): left drags the crop frame; Enter/Escape apply/cancel
 //! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
-use crate::features::{crop, notes};
+use crate::features::{arrows, crop, frames, notes};
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
@@ -21,6 +25,7 @@ use shaddowref_core::edit::{Corner, Preview, commit_drag, corner_at, scale_facto
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, KeyCombo, Modifiers, Step};
 use shaddowref_core::leader::Outcome;
+use shaddowref_core::shapes::{self, Endpoint};
 
 /// Zoom sensitivity for smooth (touchpad) Ctrl+scroll, per scrolled pixel.
 const SMOOTH_ZOOM_PER_PX: f64 = 0.01;
@@ -104,6 +109,15 @@ pub enum Drag {
         handle: CropHandle,
         start: Rect,
     },
+    /// Dragging endpoint `end` of arrow `id` (its handle).
+    ArrowEnd {
+        id: ItemId,
+        end: Endpoint,
+    },
+    /// Arrow tool: drawing a new arrow from world point `start`.
+    DrawArrow {
+        start: Vec2,
+    },
 }
 
 /// What a press on an image does if it is released without moving.
@@ -124,7 +138,11 @@ const MIN_DRAG_SCALE: f64 = 0.02;
 
 impl CanvasWidget {
     /// The selection corner handle under screen point `p`, if any.
+    /// A lone selected arrow has endpoint handles instead.
     fn handle_at(&self, p: Vec2) -> Option<Corner> {
+        if arrows::lone_selected_arrow(self).is_some() {
+            return None;
+        }
         let r = self.world_rect_to_screen(&self.selection_world_rect()?);
         corner_at(&r, p, HANDLE_HIT_RADIUS)
     }
@@ -138,6 +156,14 @@ impl CanvasWidget {
             self.set_cursor_from_name(crop::hover_cursor(self, p));
             return;
         }
+        if arrows::tool_active(self) {
+            self.set_cursor_from_name(Some("crosshair"));
+            return;
+        }
+        if arrows::handle_at(self, p).is_some() {
+            self.set_cursor_from_name(Some("move"));
+            return;
+        }
         let cursor = self.handle_at(p).map(|c| match c {
             Corner::TopLeft | Corner::BottomRight => "nwse-resize",
             Corner::TopRight | Corner::BottomLeft => "nesw-resize",
@@ -147,6 +173,9 @@ impl CanvasWidget {
 
     /// Decide what a primary-button press at screen point `p` starts.
     fn begin_primary(&self, p: Vec2, shift: bool) -> Drag {
+        if let Some((id, end)) = arrows::handle_at(self, p) {
+            return Drag::ArrowEnd { id, end };
+        }
         if let Some(corner) = self.handle_at(p)
             && let Some(sel) = self.selection_world_rect()
         {
@@ -218,6 +247,14 @@ fn install_drag(canvas: &CanvasWidget) {
             }
             notes::finish_editing(&c);
         }
+        // Frame title editing: same rules.
+        if g.current_button() == gdk::BUTTON_PRIMARY && !space_held && frames::is_editing(&c) {
+            if frames::editor_contains(&c, Vec2::new(x, y)) {
+                g.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            frames::finish_editing(&c);
+        }
 
         let shift = g
             .current_event_state()
@@ -229,6 +266,9 @@ fn install_drag(canvas: &CanvasWidget) {
                 Some((handle, start)) => Drag::Crop { handle, start },
                 None => Drag::None,
             },
+            gdk::BUTTON_PRIMARY if arrows::tool_active(&c) => Drag::DrawArrow {
+                start: c.screen_to_world(Vec2::new(x, y)),
+            },
             gdk::BUTTON_PRIMARY => c.begin_primary(Vec2::new(x, y), shift),
             _ => Drag::None,
         };
@@ -237,12 +277,20 @@ fn install_drag(canvas: &CanvasWidget) {
             return;
         }
         g.set_state(gtk::EventSequenceState::Claimed);
-        match tool {
+        let mut tool = tool;
+        match &mut tool {
             Drag::Pan => {
                 c.imp().drag_applied.set(Vec2::ZERO);
                 c.set_cursor_from_name(Some("grabbing"));
             }
-            Drag::Move { .. } | Drag::Scale { .. } => {
+            // Frames carry their contents along and stay behind them (no raising).
+            Drag::Move { raise, .. } => {
+                let (ids, has_frame) =
+                    shapes::drag_targets(&c.imp().board.borrow(), &c.selection());
+                *raise &= !has_frame;
+                c.imp().drag_ids.replace(ids);
+            }
+            Drag::Scale { .. } => {
                 c.imp().drag_ids.replace(c.selection());
             }
             _ => {}
@@ -295,6 +343,12 @@ fn install_drag(canvas: &CanvasWidget) {
                 handle,
                 start: frame,
             } => crop::drag_to(&c, handle, frame, offset),
+            Drag::ArrowEnd { id, end } => {
+                arrows::drag_endpoint(&c, id, end, c.screen_to_world(start + offset));
+            }
+            Drag::DrawArrow { start: world_start } => {
+                arrows::drag_new(&c, world_start, c.screen_to_world(start + offset));
+            }
             Drag::Rubber {
                 start: world_start,
                 base,
@@ -339,6 +393,18 @@ fn install_drag(canvas: &CanvasWidget) {
                 }
             }
             Drag::Rubber { .. } => imp.rubber.set(None),
+            Drag::ArrowEnd { id, .. } => arrows::finish_endpoint(&c, id),
+            Drag::DrawArrow { start } => {
+                let end = g
+                    .start_point()
+                    .map(|(x, y)| c.screen_to_world(Vec2::new(x + ox, y + oy)));
+                match end {
+                    Some(end) => arrows::finish_new(&c, start, end),
+                    None => {
+                        c.take_sketch();
+                    }
+                }
+            }
             Drag::Pan | Drag::None | Drag::Move { .. } | Drag::Crop { .. } => {}
         }
         imp.preview.set(None);
@@ -347,6 +413,8 @@ fn install_drag(canvas: &CanvasWidget) {
         c.queue_draw();
         let cursor = if imp.leader.get().is_held() {
             Some("grab")
+        } else if arrows::tool_active(&c) {
+            Some("crosshair")
         } else {
             None
         };
@@ -367,25 +435,36 @@ fn install_drag(canvas: &CanvasWidget) {
         imp.preview.set(None);
         imp.preview_on_top.set(false);
         imp.rubber.set(None);
+        c.take_sketch();
         imp.drag_ids.replace(Vec::new());
         c.queue_draw();
     });
 
-    // Double-click on a note edits it. Grouped with the drag so both see the same presses.
+    // Double-click on a note edits it; on a frame (border or title), its title. Grouped with the drag so both see the same presses.
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     let w = canvas.downgrade();
     click.connect_pressed(move |_, n_press, x, y| {
         let Some(c) = w.upgrade() else { return };
-        if n_press != 2 || crop::active(&c) || c.imp().leader.get().is_held() {
+        if n_press != 2
+            || crop::active(&c)
+            || arrows::tool_active(&c)
+            || c.imp().leader.get().is_held()
+        {
             return;
         }
         let world = c.screen_to_world(Vec2::new(x, y));
         let tolerance = c.hit_tolerance();
         let hit = c.imp().board.borrow().hit_test(world, tolerance);
-        if let Some(id) = hit.filter(|&id| c.item(id).is_some_and(|it| it.as_note().is_some())) {
+        let Some((id, item)) = hit.and_then(|id| Some((id, c.item(id)?))) else {
+            return;
+        };
+        if item.as_note().is_some() {
             c.set_selection(vec![id]);
             notes::edit_item(&c, id);
+        } else if item.as_frame().is_some() {
+            c.set_selection(vec![id]);
+            frames::edit_title(&c, id);
         }
     });
     // Both gestures must be attached to the canvas before they can be grouped.
@@ -463,11 +542,15 @@ fn install_keys(canvas: &CanvasWidget) {
         };
         // Typing in a note: keys the editor didn't handle must not trigger canvas shortcuts.
         // (It handles Escape, Ctrl+Enter, Ctrl+B/U itself and lets saving through.)
-        if notes::is_editing(&c) {
+        if notes::is_editing(&c) || frames::is_editing(&c) {
             return glib::Propagation::Proceed;
         }
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();
+        if !leader.is_open() && key == gdk::Key::Escape && arrows::tool_active(&c) {
+            arrows::cancel_tool(&c);
+            return glib::Propagation::Stop;
+        }
         if !leader.is_open() && crop::active(&c) {
             match key {
                 gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
@@ -516,8 +599,8 @@ fn install_keys(canvas: &CanvasWidget) {
         if key == gdk::Key::space
             && let Some(c) = w.upgrade()
         {
-            if notes::is_editing(&c) {
-                // Typing a space in a note must never open the space menu.
+            if notes::is_editing(&c) || frames::is_editing(&c) {
+                // Typing a space in a note/title must never open the space menu.
                 c.set_leader(shaddowref_core::leader::Leader::Idle);
             } else {
                 let mut leader = c.imp().leader.get();

@@ -13,5 +13,6 @@ pub mod keymap;
 pub mod layout;
 pub mod leader;
 pub mod notes;
+pub mod shapes;
 pub mod state;
 pub mod summary;
