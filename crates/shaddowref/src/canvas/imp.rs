@@ -21,11 +21,7 @@ const DROP_BORDER_WIDTH: f32 = 3.0;
 pub const HANDLE_SIZE: f64 = 9.0;
 /// Extra margin when culling items outside the view (pixels).
 const CULL_SLACK_PX: f64 = 48.0;
-const ACCENT: (f32, f32, f32) = (0.35, 0.6, 1.0);
-
-fn accent(alpha: f32) -> gdk::RGBA {
-    gdk::RGBA::new(ACCENT.0, ACCENT.1, ACCENT.2, alpha)
-}
+use crate::theme::accent;
 
 fn grect(r: &Rect) -> graphene::Rect {
     graphene::Rect::new(

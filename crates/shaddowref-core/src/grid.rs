@@ -59,32 +59,12 @@ pub fn effective_style(configured: GridStyle, toggled: bool) -> GridStyle {
 /// A subtle grid colour for `background`: white on dark backgrounds, black on light ones,
 /// at `alpha` (0..=1) opacity.
 pub fn color_for(background: Color, alpha: f64) -> Color {
-    let lin = |c: u8| {
-        let c = c as f64 / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance =
-        0.2126 * lin(background.r) + 0.7152 * lin(background.g) + 0.0722 * lin(background.b);
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if luminance > 0.18 {
-        Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a,
-        }
+    let base = if crate::theme::relative_luminance(background) > 0.18 {
+        Color::rgb(0, 0, 0)
     } else {
-        Color {
-            r: 255,
-            g: 255,
-            b: 255,
-            a,
-        }
-    }
+        Color::rgb(255, 255, 255)
+    };
+    crate::theme::with_alpha(base, alpha)
 }
 
 #[cfg(test)]

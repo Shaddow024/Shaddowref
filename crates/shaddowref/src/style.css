@@ -1,11 +1,17 @@
-/* Shaddowref UI chrome. The canvas itself is drawn in code. */
+/* Shaddowref UI chrome. The canvas itself is drawn in code.
+ *
+ * Colours come only from the palette (src/theme.rs prepends `@define-color` lines built by
+ * shaddowref_core::theme::Palette): neutrals @surface @bar @raised @border @text
+ * @text_strong @text_dim, and the configured accent @accent with @accent_text (accent as
+ * text on dark), @on_accent, @accent_fill, @accent_fill_strong, @accent_border.
+ * Radii: 8px panels, 12px the help overlay, 4px chips and buttons. */
 
-/* Menus are fully opaque and shadowless: no blending needed, cheaper to draw. */
+/* ---- Menus (space menu, open recent): fully opaque and shadowless. ---- */
 .leader-menu {
-  background-color: #1c1c1e;
+  background-color: @surface;
   background-image: none;
-  color: #d8d8d8;
-  border: 1px solid #3a3a3d;
+  color: @text;
+  border: 1px solid @border;
   border-radius: 8px;
   padding: 10px 14px;
   margin: 16px;
@@ -14,57 +20,89 @@
 
 .leader-menu .title {
   font-weight: bold;
-  color: #ffffff;
+  color: @text_strong;
   margin-bottom: 6px;
 }
 
 .leader-menu .key {
   font-family: monospace;
   font-weight: bold;
-  color: #e5b567;
+  color: @accent_text;
 }
 
+.leader-menu separator {
+  background-color: @border;
+  min-height: 1px;
+}
 
-/* Info bar above the canvas. */
+.leader-menu .dim-label {
+  color: @text_dim;
+  opacity: 1;
+}
+
+.leader-menu list {
+  background-color: transparent;
+}
+
+.leader-menu list > row {
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.leader-menu list > row:hover {
+  background-color: @raised;
+}
+
+.leader-menu list > row:selected {
+  background-color: @accent_fill_strong;
+  color: @text_strong;
+}
+
+/* ---- Info bar above the canvas. ---- */
 .info-bar {
-  background-color: #161617;
-  color: #d8d8d8;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: @bar;
+  color: @text;
+  border-bottom: 1px solid @border;
   min-height: 28px;
   padding: 0 8px;
   font-size: 0.9em;
 }
 
 .info-bar separator {
-  background-color: rgba(255, 255, 255, 0.15);
+  background-color: @border;
   margin: 7px 2px;
   min-width: 1px;
 }
 
-.info-bar .file-name {
-  color: #ffffff;
-}
-
+.info-bar .file-name,
 .info-bar .image-name {
-  color: #ffffff;
+  color: @text_strong;
 }
 
 .info-bar .dim {
-  color: rgba(216, 216, 216, 0.45);
+  color: @text_dim;
 }
 
 .info-bar .chip {
-  color: #e5b567;
-  background-color: rgba(229, 181, 103, 0.14);
+  color: @accent_text;
+  background-color: @accent_fill;
   border-radius: 4px;
   padding: 1px 6px;
   font-size: 0.9em;
 }
 
 .info-bar .chip.partial {
-  color: rgba(229, 181, 103, 0.6);
+  color: @text_dim;
   background-color: transparent;
-  border: 1px dashed rgba(229, 181, 103, 0.35);
+  border: 1px dashed @accent_border;
+}
+
+.info-bar button {
+  border-radius: 4px;
+}
+
+.info-bar button:hover {
+  background-color: @raised;
 }
 
 .info-bar .help-button {
@@ -72,21 +110,57 @@
   min-width: 20px;
   padding: 0 6px;
   margin: 3px 0;
-  color: #e5b567;
+  color: @accent_text;
   font-weight: bold;
 }
 
-/* Help overlay (a popover covering the window, see features/help.rs). */
+/* Info bar hint during drags and tools. */
+.info-bar .drag-hint {
+  color: @accent_text;
+  font-weight: bold;
+}
+
+/* Note controls in the info bar. */
+.text-controls .text-control {
+  min-width: 22px;
+  min-height: 20px;
+  padding: 0 4px;
+  color: @text;
+}
+.text-controls .text-control:checked {
+  background-color: @accent_fill_strong;
+  color: @text_strong;
+  box-shadow: inset 0 0 0 1px @accent_border;
+}
+.text-controls .partial {
+  opacity: 0.6;
+}
+.text-controls spinbutton.text-font-size {
+  min-height: 20px;
+}
+
+/* Focus rings follow the accent. */
+.info-bar *:focus-visible,
+.leader-menu *:focus-visible,
+popover.help-overlay *:focus-visible {
+  outline-color: @accent_border;
+}
+.info-bar entry:focus-within,
+.info-bar spinbutton:focus-within {
+  outline-color: @accent_border;
+}
+
+/* ---- Help overlay (a popover covering the window, see features/help.rs). ---- */
 popover.help-overlay,
 popover.help-overlay > contents {
   opacity: 1;
 }
 
 popover.help-overlay > contents {
-  background-color: #1c1c1e;
+  background-color: @surface;
   background-image: none;
-  color: #d8d8d8;
-  border: 1px solid #3a3a3d;
+  color: @text;
+  border: 1px solid @border;
   border-radius: 12px;
   padding: 20px;
   box-shadow: none;
@@ -102,53 +176,32 @@ popover.help-overlay flowboxchild {
 popover.help-overlay .title {
   font-weight: bold;
   font-size: 1.3em;
-  color: #ffffff;
+  color: @text_strong;
 }
 
 popover.help-overlay .hint {
-  color: rgba(216, 216, 216, 0.6);
+  color: @text_dim;
 }
 
 popover.help-overlay .heading {
   font-weight: bold;
-  color: #ffffff;
+  color: @text_strong;
   margin-bottom: 2px;
 }
 
 popover.help-overlay .key {
   font-family: monospace;
   font-weight: bold;
-  color: #e5b567;
-  background-color: rgba(229, 181, 103, 0.12);
+  color: @accent_text;
+  background-color: @accent_fill;
   border-radius: 4px;
   padding: 0 5px;
 }
 
-/* Note controls in the info bar. */
-.text-controls .text-control {
-  min-width: 22px;
-  min-height: 20px;
-  padding: 0 4px;
-  color: #d8d8d8;
-}
-.text-controls .text-control:checked {
-  background-color: rgba(229, 181, 103, 0.25);
-  color: #ffffff;
-}
-.text-controls .partial {
-  opacity: 0.6;
-}
-.text-controls spinbutton.text-font-size {
-  min-height: 20px;
-}
-
-/* Info bar hint during drags and tools. */
-.info-bar .drag-hint {
-  color: #e5b567;
-  font-weight: bold;
-}
-
-.leader-menu separator {
-  background-color: #3a3a3d;
-  min-height: 1px;
+/* ---- Key caps (hint chips): neutral raised surface, accent-free. ---- */
+.keycap {
+  background-color: @raised;
+  color: @text_strong;
+  border: 1px solid @border;
+  border-radius: 4px;
 }

@@ -309,18 +309,22 @@ fn sync(canvas: &CanvasWidget) {
 
 fn editor_css(style: &TextStyle, size_px: f64) -> String {
     let font = text_style::css_declarations(style, size_px);
+    let palette = crate::theme::palette();
+    let border =
+        shaddowref_core::theme::css(shaddowref_core::theme::with_alpha(palette.accent, 0.9));
+    let selection = crate::features::notes::selection_css();
     format!(
         "entry.{EDITOR_CLASS} {{
             min-height: 0; margin: 0; padding: 0 {pad}px;
             {font}
             color: #eeeeee; caret-color: #eeeeee;
             background: none; background-color: rgba(18, 18, 20, 0.95);
-            border: 1px solid rgba(90, 150, 255, 0.9); border-radius: 3px;
+            border: 1px solid {border}; border-radius: 3px;
             box-shadow: none; outline: none;
         }}
         entry.{EDITOR_CLASS} > text {{ min-height: 0; }}
         entry.{EDITOR_CLASS} > text selection {{
-            background-color: rgba(90, 150, 255, 0.45); color: #ffffff;
+            background-color: {selection}; color: #ffffff;
         }}",
         pad = (size_px * 0.15).round(),
     )

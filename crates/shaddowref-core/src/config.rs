@@ -177,10 +177,27 @@ impl Default for IpcConfig {
     }
 }
 
+/// UI colours. Neutral greys are fixed; everything highlighted uses the accent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeConfig {
+    /// Selection, handles, key labels, active toggles. Alpha is ignored.
+    pub accent: Color,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            accent: crate::theme::DEFAULT_ACCENT,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub canvas: CanvasConfig,
+    pub theme: ThemeConfig,
     pub import: ImportConfig,
     pub boards: BoardsConfig,
     pub autosave: AutosaveConfig,
@@ -301,6 +318,20 @@ mod tests {
     #[test]
     fn bad_color_is_an_error() {
         assert!(Config::from_toml_str("[canvas]\nbackground = \"red\"\n").is_err());
+    }
+
+    #[test]
+    fn theme_accent_parses_and_defaults() {
+        let c = Config::from_toml_str("[theme]\naccent = \"#e5b567\"\n").unwrap();
+        assert_eq!(c.theme.accent, Color::rgb(0xe5, 0xb5, 0x67));
+        assert_eq!(c.canvas, CanvasConfig::default());
+        assert_eq!(Config::default().theme.accent, crate::theme::DEFAULT_ACCENT);
+    }
+
+    #[test]
+    fn bad_theme_is_an_error() {
+        assert!(Config::from_toml_str("[theme]\naccent = \"blue\"\n").is_err());
+        assert!(Config::from_toml_str("[theme]\naccnet = \"#000000\"\n").is_err());
     }
 
     #[test]

@@ -48,6 +48,7 @@ impl CanvasWidget {
     }
 
     pub fn set_config(&self, config: Config) {
+        crate::theme::apply(&config.theme);
         let old = self.imp().config.replace(config);
         // A newly configured grid style shows as configured, whatever `space g` did before.
         if old.canvas.grid_style != self.imp().config.borrow().canvas.grid_style {

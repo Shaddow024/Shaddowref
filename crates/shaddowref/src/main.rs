@@ -5,6 +5,7 @@ mod features;
 mod import;
 mod ipc_server;
 mod recent;
+mod theme;
 mod ui_state;
 mod window;
 
@@ -48,15 +49,8 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|_| {
         // Installed as data/icons/<APP_ID>.svg (see install.sh).
         gtk::Window::set_default_icon_name(APP_ID);
-        let css = gtk::CssProvider::new();
-        css.load_from_string(include_str!("style.css"));
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        // Default palette until the config is loaded (which re-applies its theme).
+        theme::apply(&Default::default());
     });
 
     app.connect_activate(|app| {

@@ -34,7 +34,6 @@ const PANEL_RADIUS: f32 = 6.0;
 const TEXT_COLOR: gdk::RGBA = gdk::RGBA::new(0.933, 0.933, 0.933, 1.0);
 const PANEL_FILL: gdk::RGBA = gdk::RGBA::new(0.08, 0.08, 0.09, 0.72);
 const PANEL_BORDER: gdk::RGBA = gdk::RGBA::new(1.0, 1.0, 1.0, 0.14);
-const EDIT_OUTLINE: gdk::RGBA = gdk::RGBA::new(0.35, 0.6, 1.0, 0.9);
 /// CSS class of the editor; the editor's CSS provider only matches this class.
 const EDITOR_CLASS: &str = "shaddowref-note-editor";
 const UNDERLINE_TAG: &str = "note-underline";
@@ -162,7 +161,7 @@ pub fn draw_editing(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     snapshot.append_border(
         &gsk::RoundedRect::from_rect(rect, 0.0),
         &[1.5; 4],
-        &[EDIT_OUTLINE; 4],
+        &[crate::theme::accent(0.9); 4],
     );
 }
 
@@ -303,6 +302,7 @@ fn sync(canvas: &CanvasWidget) {
 
 fn editor_css(note: &NoteData) -> String {
     let font = text_style::css_declarations(&text_style::note_style(note), note.font_size);
+    let selection = selection_css();
     format!(
         "textview.{EDITOR_CLASS}, textview.{EDITOR_CLASS} > text {{
             background: none; background-color: transparent;
@@ -313,9 +313,15 @@ fn editor_css(note: &NoteData) -> String {
             {font}
         }}
         textview.{EDITOR_CLASS} > text selection {{
-            background-color: rgba(90, 150, 255, 0.45); color: #ffffff;
+            background-color: {selection}; color: #ffffff;
         }}"
     )
+}
+
+/// Text selection in the in-place editors: the accent, translucent.
+pub fn selection_css() -> String {
+    let accent = crate::theme::palette().accent;
+    shaddowref_core::theme::css(shaddowref_core::theme::with_alpha(accent, 0.45))
 }
 
 /// Underline the whole buffer, or not.

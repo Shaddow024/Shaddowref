@@ -25,7 +25,6 @@ const MIN_FRAME_PX: f64 = 8.0;
 const HANDLE_HIT_RADIUS: f64 = 10.0;
 /// Side length of the drawn handles (screen pixels).
 const HANDLE_SIZE: f64 = 9.0;
-const ACCENT: (f32, f32, f32) = (0.35, 0.6, 1.0);
 
 /// State of crop mode for one image.
 #[derive(Debug, Clone)]
@@ -221,7 +220,7 @@ pub fn draw(
         }
     }
 
-    let accent = gdk::RGBA::new(ACCENT.0, ACCENT.1, ACCENT.2, 1.0);
+    let accent = crate::theme::accent(1.0);
     outline(snapshot, &full, 1.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.35));
     outline(snapshot, &f, 1.5, accent);
     for h in CropHandle::RESIZE {

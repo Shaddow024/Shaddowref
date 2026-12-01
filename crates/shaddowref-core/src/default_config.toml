@@ -15,6 +15,10 @@ grid_style = "dots"
 # World units between grid points (4 to 1000); Ctrl while moving snaps to this grid
 grid_size = 50.0
 
+[theme]
+# The one highlight colour: selection, handles, key labels, active toggles. "#rrggbb"
+accent = "#5a9aff"
+
 [import]
 download_timeout_secs = 15
 # Images larger than this (either side, in pixels) are downscaled on import

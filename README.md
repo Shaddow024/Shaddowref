@@ -115,6 +115,9 @@ smooth_scaling = true         # false = nearest neighbour (pixel art)
 grid_style = "dots"           # "dots", "lines" or "none" (space g toggles)
 grid_size = 50.0              # world units between grid points (4-1000); Ctrl-drag snaps to it
 
+[theme]
+accent = "#5a9aff"            # the one highlight colour (selection, handles, keys, toggles)
+
 [import]
 download_timeout_secs = 15
 max_image_dimension = 16384   # larger images are downscaled on import

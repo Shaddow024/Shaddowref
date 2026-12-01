@@ -19,4 +19,5 @@ pub mod notes;
 pub mod shapes;
 pub mod state;
 pub mod summary;
+pub mod theme;
 pub mod transfer;

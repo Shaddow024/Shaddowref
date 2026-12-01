@@ -44,6 +44,10 @@ packaging/arch/      PKGBUILD (shaddowref-git); install.sh at the root installs 
   **`hotkeys.md` is the user-facing list.** Update it whenever a binding or mouse gesture changes; a unit test checks that every default binding appears there.
   New keyboard features should be an `Action` plus a binding, never a hard-coded key match. Pan/zoom-like actions should be
   `is_scalable()` so Shift (fine) and Ctrl (coarse) work automatically. (A `[keys]` config table is planned.)
+- Theme: one accent colour, `[theme] accent` in the config. The palette (fixed neutral greys + accent-derived
+  colours) and the colour math live in `shaddowref_core::theme::Palette`. `src/theme.rs` prepends its `@define-color`
+  lines to `style.css` (which uses only `@accent`, `@surface`, ... never literal colours), reloads the provider only when
+  the accent changes, and gives canvas overlays `theme::accent(alpha)`. Per-item colours (arrows, frames) are board data.
 - UI state (not config): `shaddowref_core::state::UiState` in `$XDG_STATE_HOME/shaddowref/state.toml`, written by the app
   (e.g. the last image-picker folder). Config stays read-only; things the app *remembers* go here.
 - Elements: `board::Item { id, position, kind: ItemKind }`. Kinds so far are `Image(ImageData)` and `Note(NoteData)`; frames and arrows

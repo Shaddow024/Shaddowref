@@ -15,7 +15,6 @@ use gtk::{gdk, graphene, gsk};
 use gtk4 as gtk;
 use shaddowref_core::board::{Command, Item, ItemId};
 use shaddowref_core::camera::Camera;
-use shaddowref_core::config::Color;
 use shaddowref_core::geometry::Vec2;
 use shaddowref_core::shapes::{self, Endpoint};
 
@@ -29,16 +28,8 @@ const HANDLE_RADIUS: f32 = 5.5;
 const HANDLE_HIT_PX: f64 = 10.0;
 /// Extra width of the selection highlight under a selected arrow (pixels).
 const HIGHLIGHT_EXTRA_PX: f64 = 6.0;
-const ACCENT: gdk::RGBA = gdk::RGBA::new(0.35, 0.6, 1.0, 1.0);
 
-fn rgba(c: Color) -> gdk::RGBA {
-    gdk::RGBA::new(
-        f32::from(c.r) / 255.0,
-        f32::from(c.g) / 255.0,
-        f32::from(c.b) / 255.0,
-        f32::from(c.a) / 255.0,
-    )
-}
+use crate::theme::rgba;
 
 /// The arrow's endpoints on screen and its line width there.
 fn screen_geometry(item: &Item, camera: &Camera) -> Option<(Vec2, Vec2, f64)> {
@@ -110,8 +101,7 @@ pub fn draw_highlight(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some((from, to, width)) = screen_geometry(item, camera) else {
         return;
     };
-    let mut color = ACCENT;
-    color.set_alpha(0.55);
+    let color = crate::theme::accent(0.55);
     snapshot.append_stroke(
         &line_path(from, to),
         &round_stroke(width + HIGHLIGHT_EXTRA_PX),
@@ -131,7 +121,7 @@ pub fn draw_handles(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
         snapshot.push_rounded_clip(&rounded);
         snapshot.append_color(&gdk::RGBA::WHITE, &rect);
         snapshot.pop();
-        snapshot.append_border(&rounded, &[1.5; 4], &[ACCENT; 4]);
+        snapshot.append_border(&rounded, &[1.5; 4], &[crate::theme::accent(1.0); 4]);
     }
 }
 
