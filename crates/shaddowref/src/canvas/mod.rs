@@ -425,6 +425,7 @@ impl CanvasWidget {
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
             Action::Copy => crate::features::copy::run(self),
             Action::ToggleGrid => crate::features::grid::toggle(self),
+            Action::Duplicate => crate::features::duplicate::run(self),
         }
     }
 }

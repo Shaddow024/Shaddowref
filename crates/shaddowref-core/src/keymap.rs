@@ -134,6 +134,7 @@ pub enum Action {
     ToggleItalic,
     Copy,
     ToggleGrid,
+    Duplicate,
 }
 
 impl Action {
@@ -180,15 +181,36 @@ impl Action {
         Action::ToggleItalic,
         Action::Copy,
         Action::ToggleGrid,
+        Action::Duplicate,
     ];
 
     /// File actions are grouped below a separator in the space menu.
     pub fn is_file_action(self) -> bool {
+        self.menu_group() == MenuGroup::File
+    }
+
+    /// Which group of the space menu this action belongs to. The menu lists the groups in
+    /// [`MenuGroup`] order with a separator between them.
+    pub fn menu_group(self) -> MenuGroup {
         use Action::*;
-        matches!(
-            self,
-            NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng
-        )
+        match self {
+            ImportImages | Paste | AddNote | AddFrame | ArrowTool => MenuGroup::Add,
+            Copy | Duplicate | DeleteSelection | Arrange | Undo | Redo | SelectAll
+            | ClearSelection | BringToFront | SendToBack => MenuGroup::Edit,
+            RotateClockwise
+            | RotateCounterClockwise
+            | FlipHorizontal
+            | FlipVertical
+            | ToggleGrayscale
+            | CropImage
+            | ResetCrop => MenuGroup::Image,
+            EditNote | ToggleBold | ToggleUnderline | ToggleItalic => MenuGroup::Text,
+            PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut | ZoomReset | ViewAll
+            | ViewSelection | ShowHelp | ToggleGrid => MenuGroup::View,
+            NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng => {
+                MenuGroup::File
+            }
+        }
     }
 
     /// Help-overlay groups, in display order.
@@ -209,7 +231,7 @@ impl Action {
             PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut | ZoomReset | ViewAll
             | ViewSelection => "Navigation",
             Undo | Redo | DeleteSelection | SelectAll | ClearSelection | BringToFront
-            | SendToBack | Arrange => "Selection & editing",
+            | SendToBack | Arrange | Duplicate => "Selection & editing",
             RotateClockwise
             | RotateCounterClockwise
             | FlipHorizontal
@@ -257,6 +279,7 @@ impl Action {
             Action::FlipVertical => "Flip vertical",
             Action::Copy => "Copy to the clipboard",
             Action::ToggleGrid => "Toggle the background grid",
+            Action::Duplicate => "Duplicate the selection",
             Action::ToggleGrayscale => "Toggle grayscale",
             Action::CropImage => "Crop image",
             Action::ResetCrop => "Reset crop",
@@ -281,6 +304,17 @@ impl Action {
             PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut
         )
     }
+}
+
+/// Groups of the space menu, in display order (separators go between them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MenuGroup {
+    Add,
+    Edit,
+    Image,
+    Text,
+    View,
+    File,
 }
 
 /// How strongly a scalable action applies.
@@ -330,6 +364,7 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("Home", Action::ViewAll),
     ("ctrl+v", Action::Paste),
     ("ctrl+c", Action::Copy),
+    ("ctrl+d", Action::Duplicate),
     ("u", Action::Undo),
     ("ctrl+z", Action::Undo),
     ("shift+u", Action::Redo),
@@ -362,17 +397,18 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
 pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
+    // Listed by `MenuGroup` (the menu draws a separator between groups): add, edit, image,
+    // view, then the file actions last.
     ("i", Action::ImportImages),
     ("p", Action::Paste),
-    ("y", Action::Copy),
     ("t", Action::AddNote),
     ("f", Action::AddFrame),
+    ("y", Action::Copy),
     ("d", Action::DeleteSelection),
     ("a", Action::Arrange),
     ("h", Action::FlipHorizontal),
     ("v", Action::FlipVertical),
     ("g", Action::ToggleGrid),
-    // File actions last: the menu shows them below a separator.
     ("n", Action::NewBoard),
     ("o", Action::OpenBoard),
     ("shift+o", Action::OpenRecent),
@@ -720,6 +756,7 @@ mod tests {
             "toggle-italic",
             "copy",
             "toggle-grid",
+            "duplicate",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -744,7 +781,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "i", "p", "y", "t", "f", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "i", "p", "t", "f", "y", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
                 "shift+s", "e",
             ]
         );
@@ -791,6 +828,26 @@ mod tests {
             Some((Action::ToggleItalic, Step::Normal))
         );
         assert_eq!(resolve("ctrl+i"), Some((Action::ZoomIn, Step::Coarse)));
+    }
+
+    #[test]
+    fn space_menu_entries_are_ordered_by_group() {
+        let km = Keymap::default();
+        let groups: Vec<MenuGroup> = km
+            .leader_entries()
+            .iter()
+            .map(|(_, a)| a.menu_group())
+            .collect();
+        assert!(groups.windows(2).all(|w| w[0] <= w[1]), "{groups:?}");
+        assert_eq!(groups.first(), Some(&MenuGroup::Add));
+        assert_eq!(groups.last(), Some(&MenuGroup::File));
+    }
+
+    #[test]
+    fn ctrl_d_duplicates() {
+        let km = Keymap::default();
+        let combo = KeyCombo::parse("ctrl+d").unwrap();
+        assert_eq!(km.resolve(&combo), Some((Action::Duplicate, Step::Normal)));
     }
 
     #[test]
@@ -923,7 +980,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "i", "p", "y", "t", "f", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "i", "p", "t", "f", "y", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
                 "shift+s", "e",
             ]
         );

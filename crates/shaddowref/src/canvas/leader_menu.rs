@@ -16,26 +16,24 @@ pub fn build(entries: &[(KeyCombo, Action)]) -> gtk::Widget {
     title.set_xalign(0.0);
     panel.append(&title);
 
-    // Board actions first, then a separator and the file actions (new, open, save, export …).
-    // One grid, so the key column lines up across both groups.
-    let (files, board): (Vec<_>, Vec<_>) = entries.iter().partition(|(_, a)| a.is_file_action());
+    // Entries come grouped (see `MenuGroup`): a separator between groups. One grid, so the
+    // key column lines up across all groups.
     let grid = gtk::Grid::builder()
         .column_spacing(14)
         .row_spacing(3)
         .build();
     let mut row = 0;
-    for (combo, action) in &board {
-        add_row(&grid, row, combo, *action);
-        row += 1;
-    }
-    if !files.is_empty() && !board.is_empty() {
-        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-        sep.set_margin_top(4);
-        sep.set_margin_bottom(4);
-        grid.attach(&sep, 0, row, 2, 1);
-        row += 1;
-    }
-    for (combo, action) in &files {
+    let mut group = None;
+    for (combo, action) in entries {
+        let g = action.menu_group();
+        if group.is_some_and(|prev| prev != g) {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.set_margin_top(3);
+            sep.set_margin_bottom(3);
+            grid.attach(&sep, 0, row, 2, 1);
+            row += 1;
+        }
+        group = Some(g);
         add_row(&grid, row, combo, *action);
         row += 1;
     }

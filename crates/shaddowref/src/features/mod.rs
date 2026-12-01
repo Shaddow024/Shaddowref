@@ -5,6 +5,7 @@ pub mod arrows;
 pub mod copy;
 pub mod crop;
 pub mod drag_out;
+pub mod duplicate;
 pub mod export;
 pub mod frames;
 pub mod grid;

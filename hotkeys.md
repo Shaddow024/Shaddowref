@@ -40,16 +40,17 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 |---|---|---|
 | `space i` | Add images via file dialog | `import-images` |
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
-| `space y` | Copy the selection to the clipboard (also `ctrl+c`) | `copy` |
 | `space t` | Add a text note at the pointer | `add-note` |
 | `space f` | Add a frame (around the selection, if any) | `add-frame` |
+| `space y` | Copy the selection to the clipboard (also `ctrl+c`) | `copy` |
 | `space d` | Delete selected elements | `delete-selection` |
 | `space a` | Arrange neatly (selection, a frame's members, or all) | `arrange` |
 | `space h` | Flip horizontal | `flip-horizontal` |
 | `space v` | Flip vertical | `flip-vertical` |
 | `space g` | Toggle the background grid | `toggle-grid` |
 
-Below the separator, the file actions:
+The menu groups related entries (add, edit, image, view) with separators between them.
+The file actions come last:
 
 | Keys | Action | Action id |
 |---|---|---|
@@ -67,6 +68,7 @@ Below the separator, the file actions:
 | `u`, `ctrl+z` | Undo | `undo` |
 | `shift+u`, `ctrl+shift+z`, `ctrl+y` | Redo | `redo` |
 | `Delete`, `BackSpace` | Delete selected images (also `space d`) | `delete-selection` |
+| `ctrl+d` | Duplicate the selection (a frame brings its members) | `duplicate` |
 | `percent`, `ctrl+a` | Select all | `select-all` |
 | `Escape` | Clear selection | `clear-selection` |
 | `Page_Up` | Bring selection to front | `bring-to-front` |
