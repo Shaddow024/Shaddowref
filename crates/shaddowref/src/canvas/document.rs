@@ -110,11 +110,8 @@ impl CanvasWidget {
         let assets = board
             .items()
             .iter()
-            .filter_map(|i| {
-                all_assets
-                    .get(&i.asset)
-                    .map(|b| (i.asset.clone(), b.clone()))
-            })
+            .filter_map(|i| i.asset())
+            .filter_map(|a| all_assets.get(a).map(|b| (a.clone(), b.clone())))
             .collect();
         let camera = imp.camera.borrow();
         Snapshot {
@@ -216,5 +213,6 @@ impl CanvasWidget {
             .unwrap_or_else(|| "Untitled".to_owned());
         let dot = if self.is_dirty() { "● " } else { "" };
         window.set_title(Some(&format!("{dot}{name} — Shaddowref")));
+        self.notify_state_changed();
     }
 }

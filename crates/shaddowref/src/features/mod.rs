@@ -4,3 +4,6 @@ pub mod arrange;
 pub mod click_through;
 pub mod crop;
 pub mod export;
+pub mod help;
+pub mod info_bar;
+pub mod notes;

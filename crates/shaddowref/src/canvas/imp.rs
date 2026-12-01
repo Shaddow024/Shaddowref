@@ -2,7 +2,7 @@ use super::input::Drag;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::board::{AssetId, Board, ImageItem, ItemId};
+use shaddowref_core::board::{AssetId, Board, Item, ItemId};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::{Color, Config};
 use shaddowref_core::edit::{Corner, Preview};
@@ -108,6 +108,8 @@ pub struct CanvasWidget {
     pub owns_recovery: Cell<bool>,
     /// Click-through mode: no background, translucent images, hint shown.
     pub click_through: Cell<bool>,
+    /// Called after anything the info bar shows may have changed (see `connect_state_changed`).
+    pub state_listeners: RefCell<Vec<Box<dyn Fn()>>>,
     pub config: RefCell<Config>,
     pub keymap: RefCell<Keymap>,
     /// Last pointer position over the widget, in widget coordinates.
@@ -223,7 +225,7 @@ impl WidgetImpl for CanvasWidget {
         let preview = self.preview.get();
         let drag_ids = self.drag_ids.borrow();
         // How an item is shown right now: with the drag preview if the drag targets it.
-        let shown = |item: &ImageItem| -> Rect {
+        let shown = |item: &Item| -> Rect {
             match preview {
                 Some(p) if drag_ids.contains(&item.id) => p.apply_to(item).bounds(),
                 _ => item.bounds(),
@@ -257,20 +259,14 @@ impl WidgetImpl for CanvasWidget {
             if !shown_item.bounds().intersects(&visible) {
                 continue;
             }
-            super::render::draw_image(
-                snapshot,
-                &shown_item,
-                textures.get(&item.asset),
-                &camera,
-                filter,
-            );
+            super::render::draw_item(snapshot, &shown_item, &textures, &camera, filter);
         }
 
         if let Some(session) = &crop {
             crate::features::crop::draw(
                 snapshot,
                 session,
-                textures.get(&session.full.asset),
+                session.full.asset().and_then(|a| textures.get(a)),
                 &camera,
                 filter,
             );

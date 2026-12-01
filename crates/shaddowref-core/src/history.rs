@@ -131,17 +131,21 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{AssetId, ImageItem, ItemId};
+    use crate::board::{AssetId, Item, ItemId};
+    #[allow(unused_imports)]
+    use crate::board::{ImageData, ItemKind, TestImage};
     use crate::geometry::Vec2;
 
     fn add(board: &mut Board, x: f64) -> Command {
-        Command::AddImage(ImageItem {
+        Command::AddItem(Item {
             id: board.alloc_id(),
-            asset: AssetId::from_bytes(b"a"),
             position: Vec2::new(x, 0.0),
-            size: Vec2::new(10.0, 10.0),
-            scale: 1.0,
-            look: Default::default(),
+            kind: ItemKind::Image(ImageData {
+                asset: AssetId::from_bytes(b"a"),
+                size: Vec2::new(10.0, 10.0),
+                scale: 1.0,
+                look: Default::default(),
+            }),
         })
     }
 

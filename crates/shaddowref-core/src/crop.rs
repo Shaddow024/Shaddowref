@@ -7,13 +7,20 @@
 //! clockwise by `quarter_turns` (see `canvas::render::draw_image`). `R·F` is a signed axis
 //! permutation, so axis-aligned rects map to axis-aligned rects.
 
-use crate::board::ImageItem;
+use crate::board::{ImageData, Item};
 use crate::geometry::{Rect, Vec2};
 
 /// Crops this close to the unit square (per side) count as "no crop".
 const FULL_EPSILON: f64 = 1e-9;
 
 /// The unit square: the whole source image.
+/// The image data of `item`. The mapping functions in this module are only meaningful for
+/// images; calling them with another kind of item is a programming error.
+fn img(item: &Item) -> &ImageData {
+    item.as_image()
+        .expect("crop math is only used with image items")
+}
+
 pub fn unit_rect() -> Rect {
     Rect::from_origin_size(Vec2::ZERO, Vec2::new(1.0, 1.0))
 }
@@ -24,8 +31,8 @@ fn span(a: Vec2, b: Vec2) -> Rect {
 }
 
 /// `R·F·v`: flip, then turn clockwise (screen space, y down).
-fn orient(item: &ImageItem, v: Vec2) -> Vec2 {
-    let look = &item.look;
+fn orient(item: &Item, v: Vec2) -> Vec2 {
+    let look = &img(item).look;
     let f = Vec2::new(
         if look.flip_h { -v.x } else { v.x },
         if look.flip_v { -v.y } else { v.y },
@@ -39,8 +46,8 @@ fn orient(item: &ImageItem, v: Vec2) -> Vec2 {
 }
 
 /// `(R·F)⁻¹·v`: turn back counter-clockwise, then flip.
-fn unorient(item: &ImageItem, v: Vec2) -> Vec2 {
-    let look = &item.look;
+fn unorient(item: &Item, v: Vec2) -> Vec2 {
+    let look = &img(item).look;
     let r = match look.quarter_turns % 4 {
         0 => v,
         1 => Vec2::new(v.y, -v.x),
@@ -54,36 +61,36 @@ fn unorient(item: &ImageItem, v: Vec2) -> Vec2 {
 }
 
 /// Source pixel size at the item's scale (the full, uncropped image).
-fn scaled_source(item: &ImageItem) -> Vec2 {
-    item.size * item.scale
+fn scaled_source(item: &Item) -> Vec2 {
+    img(item).size * img(item).scale
 }
 
 /// Board position of source-normalized point `u`.
-pub fn source_to_world(item: &ImageItem, u: Vec2) -> Vec2 {
+pub fn source_to_world(item: &Item, u: Vec2) -> Vec2 {
     let s = scaled_source(item);
-    let d = u - item.look.crop_or_full().center();
+    let d = u - img(item).look.crop_or_full().center();
     item.bounds().center() + orient(item, Vec2::new(d.x * s.x, d.y * s.y))
 }
 
 /// Source-normalized coordinates of board point `w` (inverse of [`source_to_world`]).
-pub fn world_to_source(item: &ImageItem, w: Vec2) -> Vec2 {
+pub fn world_to_source(item: &Item, w: Vec2) -> Vec2 {
     let s = scaled_source(item);
     let d = unorient(item, w - item.bounds().center());
-    item.look.crop_or_full().center() + Vec2::new(d.x / s.x, d.y / s.y)
+    img(item).look.crop_or_full().center() + Vec2::new(d.x / s.x, d.y / s.y)
 }
 
 /// Board rect covered by source-normalized rect `r`.
-pub fn source_rect_to_world(item: &ImageItem, r: &Rect) -> Rect {
+pub fn source_rect_to_world(item: &Item, r: &Rect) -> Rect {
     span(source_to_world(item, r.min), source_to_world(item, r.max))
 }
 
 /// Source-normalized rect of board rect `r`.
-pub fn world_rect_to_source(item: &ImageItem, r: &Rect) -> Rect {
+pub fn world_rect_to_source(item: &Item, r: &Rect) -> Rect {
     span(world_to_source(item, r.min), world_to_source(item, r.max))
 }
 
 /// Where the whole (uncropped) image lies on the board, with the visible crop in place.
-pub fn full_world_rect(item: &ImageItem) -> Rect {
+pub fn full_world_rect(item: &Item) -> Rect {
     source_rect_to_world(item, &unit_rect())
 }
 
@@ -107,7 +114,8 @@ pub fn same_crop(a: &Rect, b: &Rect) -> bool {
 /// The item cropped to source-normalized `crop` (clamped to the unit square), positioned so
 /// the kept region stays exactly where it is on the board. A crop covering the whole image
 /// becomes `None`; an empty crop leaves the item unchanged.
-pub fn with_crop(item: &ImageItem, crop: &Rect) -> ImageItem {
+/// Non-image items are returned unchanged.
+pub fn with_crop(item: &Item, crop: &Rect) -> Item {
     let clamp = |v: f64| v.clamp(0.0, 1.0);
     let crop = Rect {
         min: Vec2::new(clamp(crop.min.x), clamp(crop.min.y)),
@@ -116,18 +124,20 @@ pub fn with_crop(item: &ImageItem, crop: &Rect) -> ImageItem {
     let finite = [crop.min.x, crop.min.y, crop.max.x, crop.max.y]
         .iter()
         .all(|v| v.is_finite());
-    if !finite || crop.width() <= 0.0 || crop.height() <= 0.0 {
+    if item.as_image().is_none() || !finite || crop.width() <= 0.0 || crop.height() <= 0.0 {
         return item.clone();
     }
     let kept = source_rect_to_world(item, &crop);
     let mut out = item.clone();
-    out.look.crop = (!is_full(&crop)).then_some(crop);
+    if let Some(img) = out.as_image_mut() {
+        img.look.crop = (!is_full(&crop)).then_some(crop);
+    }
     out.position = kept.min;
     out
 }
 
 /// The item without its crop, positioned so the previously visible region stays in place.
-pub fn uncropped(item: &ImageItem) -> ImageItem {
+pub fn uncropped(item: &Item) -> Item {
     with_crop(item, &unit_rect())
 }
 
@@ -287,21 +297,25 @@ pub fn drag_frame(
 mod tests {
     use super::*;
     use crate::board::{AssetId, ItemId, Look};
+    #[allow(unused_imports)]
+    use crate::board::{ImageData, ItemKind, TestImage};
 
-    fn item(turns: u8, flip_h: bool, flip_v: bool, crop: Option<Rect>) -> ImageItem {
-        ImageItem {
+    fn item(turns: u8, flip_h: bool, flip_v: bool, crop: Option<Rect>) -> Item {
+        Item {
             id: ItemId(1),
-            asset: AssetId::from_bytes(b"a"),
             position: Vec2::new(13.0, -7.5),
-            size: Vec2::new(200.0, 100.0),
-            scale: 1.5,
-            look: Look {
-                quarter_turns: turns,
-                flip_h,
-                flip_v,
-                crop,
-                grayscale: false,
-            },
+            kind: ItemKind::Image(ImageData {
+                asset: AssetId::from_bytes(b"a"),
+                size: Vec2::new(200.0, 100.0),
+                scale: 1.5,
+                look: Look {
+                    quarter_turns: turns,
+                    flip_h,
+                    flip_v,
+                    crop,
+                    grayscale: false,
+                },
+            }),
         }
     }
 
@@ -343,7 +357,7 @@ mod tests {
         for (t, fh, fv) in combos() {
             for c in [None, Some(crop)] {
                 let it = item(t, fh, fv, c);
-                let w = source_rect_to_world(&it, &it.look.crop_or_full());
+                let w = source_rect_to_world(&it, &it.im().look.crop_or_full());
                 assert!(rclose(&w, &it.bounds()), "{t} {fh} {fv} {c:?}: {w:?}");
             }
         }
@@ -424,8 +438,8 @@ mod tests {
             let orig = item(t, fh, fv, None);
             let region = source_rect_to_world(&orig, &new_crop);
             let cropped = with_crop(&orig, &new_crop);
-            assert_eq!(cropped.look.crop, Some(new_crop));
-            assert!(cropped.look.is_valid());
+            assert_eq!(cropped.im().look.crop, Some(new_crop));
+            assert!(cropped.im().look.is_valid());
             assert!(rclose(&cropped.bounds(), &region), "{t} {fh} {fv}");
             // Same mapping before and after: the pixels did not move.
             let u = Vec2::new(0.4, 0.5);
@@ -435,10 +449,10 @@ mod tests {
             ));
 
             let reset = uncropped(&cropped);
-            assert_eq!(reset.look.crop, None);
+            assert_eq!(reset.im().look.crop, None);
             assert!(vclose(reset.position, orig.position), "{t} {fh} {fv}");
-            assert_eq!(reset.size, orig.size);
-            assert_eq!(reset.scale, orig.scale);
+            assert_eq!(reset.im().size, orig.im().size);
+            assert_eq!(reset.im().scale, orig.im().scale);
         }
     }
 
@@ -458,11 +472,11 @@ mod tests {
     fn full_crop_becomes_none_and_bad_crop_is_ignored() {
         let it = item(1, true, false, Some(rect(0.2, 0.2, 0.8, 0.8)));
         let out = with_crop(&it, &rect(-1e-12, 0.0, 1.0 + 1e-12, 1.0));
-        assert_eq!(out.look.crop, None);
+        assert_eq!(out.im().look.crop, None);
         assert!(rclose(&out.bounds(), &full_world_rect(&it)));
         // Out-of-range crops are clamped to the image.
         let out = with_crop(&it, &rect(-0.5, 0.5, 0.5, 2.0));
-        assert_eq!(out.look.crop, Some(rect(0.0, 0.5, 0.5, 1.0)));
+        assert_eq!(out.im().look.crop, Some(rect(0.0, 0.5, 0.5, 1.0)));
         // Empty or non-finite crops change nothing.
         assert_eq!(with_crop(&it, &rect(0.5, 0.5, 0.5, 0.9)), it);
         assert_eq!(with_crop(&it, &rect(f64::NAN, 0.0, 1.0, 1.0)), it);
@@ -623,7 +637,7 @@ mod tests {
             );
             let crop = world_rect_to_source(&it, &frame);
             let out = with_crop(&it, &crop);
-            assert!(out.look.is_valid(), "{t} {fh} {fv}: {crop:?}");
+            assert!(out.im().look.is_valid(), "{t} {fh} {fv}: {crop:?}");
             assert!(rclose(&out.bounds(), &frame));
         }
     }

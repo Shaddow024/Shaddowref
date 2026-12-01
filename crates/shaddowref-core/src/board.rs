@@ -1,4 +1,5 @@
-//! The board model: images placed in world space, plus the `Command`s that change it.
+//! The board model: elements (images, notes, …) placed in world space, plus the `Command`s
+//! that change them.
 //!
 //! Invariant: all mutation goes through [`Board::apply`].
 
@@ -31,18 +32,70 @@ impl fmt::Display for AssetId {
     }
 }
 
+/// One element on the board. `position` is the top-left corner of its bounding box in
+/// world coordinates; everything kind-specific lives in [`ItemKind`].
+/// New element types (frames, arrows, …) are new `ItemKind` variants.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ImageItem {
+pub struct Item {
     pub id: ItemId,
-    pub asset: AssetId,
-    /// Top-left corner of the displayed (cropped, rotated) image in world coordinates.
     pub position: Vec2,
+    #[serde(flatten)]
+    pub kind: ItemKind,
+}
+
+/// Serialized with a `"type"` tag next to the common fields, e.g.
+/// `{"id": 1, "position": {..}, "type": "note", "text": ..}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ItemKind {
+    Image(ImageData),
+    Note(NoteData),
+}
+
+/// What kind of element an item is (for summaries and type checks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ElementType {
+    Image,
+    Note,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageData {
+    pub asset: AssetId,
     /// Native pixel size of the image.
     pub size: Vec2,
     pub scale: f64,
     /// Rotation, flips, crop and colour. Absent in older files (= defaults).
     #[serde(default)]
     pub look: Look,
+}
+
+/// A text note: text laid out in a box. Resizing the note changes the box (the text
+/// re-wraps); the font size is a separate property.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteData {
+    pub text: String,
+    /// Size of the text box in world units.
+    pub size: Vec2,
+    /// Font size in world units (= pixels at 100% zoom).
+    pub font_size: f64,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub underline: bool,
+}
+
+impl NoteData {
+    pub const DEFAULT_FONT_SIZE: f64 = 24.0;
+    pub const MIN_FONT_SIZE: f64 = 4.0;
+    pub const MAX_FONT_SIZE: f64 = 512.0;
+
+    pub fn is_valid(&self) -> bool {
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        positive(self.size.x)
+            && positive(self.size.y)
+            && (Self::MIN_FONT_SIZE..=Self::MAX_FONT_SIZE).contains(&self.font_size)
+    }
 }
 
 /// How an image is displayed, apart from position and scale.
@@ -83,13 +136,11 @@ impl Look {
     }
 }
 
-impl ImageItem {
-    /// Finite position, positive finite size and scale, and a valid look.
+impl ImageData {
+    /// Positive finite size and scale, and a valid look.
     pub fn is_valid(&self) -> bool {
         let positive = |v: f64| v.is_finite() && v > 0.0;
-        self.position.x.is_finite()
-            && self.position.y.is_finite()
-            && positive(self.size.x)
+        positive(self.size.x)
             && positive(self.size.y)
             && positive(self.scale)
             && self.look.is_valid()
@@ -110,28 +161,138 @@ impl ImageItem {
             s
         }
     }
+}
+
+impl Item {
+    /// A new image at scale 1 with the default look.
+    pub fn image(id: ItemId, asset: AssetId, position: Vec2, size: Vec2) -> Item {
+        Item {
+            id,
+            position,
+            kind: ItemKind::Image(ImageData {
+                asset,
+                size,
+                scale: 1.0,
+                look: Look::default(),
+            }),
+        }
+    }
+
+    /// A new note with the default font.
+    pub fn note(id: ItemId, position: Vec2, text: impl Into<String>, size: Vec2) -> Item {
+        Item {
+            id,
+            position,
+            kind: ItemKind::Note(NoteData {
+                text: text.into(),
+                size,
+                font_size: NoteData::DEFAULT_FONT_SIZE,
+                bold: false,
+                underline: false,
+            }),
+        }
+    }
+
+    pub fn element_type(&self) -> ElementType {
+        match self.kind {
+            ItemKind::Image(_) => ElementType::Image,
+            ItemKind::Note(_) => ElementType::Note,
+        }
+    }
+
+    pub fn as_image(&self) -> Option<&ImageData> {
+        match &self.kind {
+            ItemKind::Image(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_image_mut(&mut self) -> Option<&mut ImageData> {
+        match &mut self.kind {
+            ItemKind::Image(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_note(&self) -> Option<&NoteData> {
+        match &self.kind {
+            ItemKind::Note(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_note_mut(&mut self) -> Option<&mut NoteData> {
+        match &mut self.kind {
+            ItemKind::Note(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The image asset this item uses, if any.
+    pub fn asset(&self) -> Option<&AssetId> {
+        self.as_image().map(|d| &d.asset)
+    }
+
+    /// Finite position and valid kind-specific data.
+    pub fn is_valid(&self) -> bool {
+        self.position.x.is_finite()
+            && self.position.y.is_finite()
+            && match &self.kind {
+                ItemKind::Image(d) => d.is_valid(),
+                ItemKind::Note(d) => d.is_valid(),
+            }
+    }
+
+    /// Size of the bounding box on the board.
+    pub fn display_size(&self) -> Vec2 {
+        match &self.kind {
+            ItemKind::Image(d) => d.display_size(),
+            ItemKind::Note(d) => d.size,
+        }
+    }
 
     /// World-space bounding box.
     pub fn bounds(&self) -> Rect {
         Rect::from_origin_size(self.position, self.display_size())
     }
+
+    /// Resized by `factor` around world point `anchor` (handle dragging). Images scale;
+    /// notes resize their text box and keep their font size.
+    pub fn resized_about(&self, anchor: Vec2, factor: f64) -> Item {
+        let mut it = self.clone();
+        it.position = anchor + (it.position - anchor) * factor;
+        match &mut it.kind {
+            ItemKind::Image(d) => d.scale *= factor,
+            ItemKind::Note(d) => d.size = d.size * factor,
+        }
+        it
+    }
+
+    /// Whether `other` may replace this item: same kind, and for images the same asset and
+    /// native size (those identify the pixels).
+    pub fn can_be_replaced_by(&self, other: &Item) -> bool {
+        match (&self.kind, &other.kind) {
+            (ItemKind::Image(a), ItemKind::Image(b)) => a.asset == b.asset && a.size == b.size,
+            (ItemKind::Note(_), ItemKind::Note(_)) => true,
+            _ => false,
+        }
+    }
 }
 
-/// New placement of one item, used by [`Command::SetGeometry`].
+/// New position of one item, used by [`Command::SetGeometry`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
     pub id: ItemId,
     pub position: Vec2,
-    pub scale: f64,
 }
 
 /// A board change. [`Board::apply`] returns the inverse command, which is what undo replays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     /// Add on top.
-    AddImage(ImageItem),
+    AddItem(Item),
     /// Insert items at z-indices (ascending). Inverse of `Remove`.
-    Insert(Vec<(usize, ImageItem)>),
+    Insert(Vec<(usize, Item)>),
     Remove(Vec<ItemId>),
     Move {
         ids: Vec<ItemId>,
@@ -142,7 +303,7 @@ pub enum Command {
     Reorder(Vec<ItemId>),
     /// Replace items (matched by id) with new states, keeping z-order. For look changes
     /// (rotate/flip/crop/grayscale) and anything else that edits items wholesale.
-    Replace(Vec<ImageItem>),
+    Replace(Vec<Item>),
     /// Applied in order, atomically: if one fails, the earlier ones are rolled back.
     Batch(Vec<Command>),
 }
@@ -155,7 +316,7 @@ pub enum BoardError {
     UnknownId(ItemId),
     #[error("reorder is not a permutation of the current items")]
     InvalidOrder,
-    #[error("item {0:?}: asset and native size can't be changed")]
+    #[error("item {0:?}: its type, asset and native size can't be changed")]
     ImmutableField(ItemId),
     #[error("replace list contains item {0:?} twice")]
     DuplicateInReplace(ItemId),
@@ -166,7 +327,7 @@ pub enum BoardError {
 /// Items in z-order: later items are drawn on top.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Board {
-    items: Vec<ImageItem>,
+    items: Vec<Item>,
     next_id: u64,
 }
 
@@ -178,7 +339,7 @@ impl Board {
     /// Board with exactly these items in this z-order. Fails on duplicate ids and on
     /// invalid geometry (non-finite position, or size/scale not finite and positive).
     /// `next_id` is one past the largest id (0 if empty).
-    pub fn from_items(items: Vec<ImageItem>) -> Result<Board, BoardError> {
+    pub fn from_items(items: Vec<Item>) -> Result<Board, BoardError> {
         let mut seen = HashSet::with_capacity(items.len());
         for it in &items {
             if !it.is_valid() {
@@ -196,7 +357,7 @@ impl Board {
         Ok(Board { items, next_id })
     }
 
-    pub fn items(&self) -> &[ImageItem] {
+    pub fn items(&self) -> &[Item] {
         &self.items
     }
 
@@ -207,14 +368,14 @@ impl Board {
         id
     }
 
-    pub fn item(&self, id: ItemId) -> Option<&ImageItem> {
+    pub fn item(&self, id: ItemId) -> Option<&Item> {
         self.items.iter().find(|i| i.id == id)
     }
 
     /// Apply `cmd` and return its inverse. On error the board is unchanged (including `next_id`).
     pub fn apply(&mut self, cmd: Command) -> Result<Command, BoardError> {
         match cmd {
-            Command::AddImage(item) => {
+            Command::AddItem(item) => {
                 if !item.is_valid() {
                     return Err(BoardError::InvalidGeometry(item.id));
                 }
@@ -250,7 +411,7 @@ impl Board {
                     }
                 }
                 indices.sort_unstable();
-                let removed: Vec<(usize, ImageItem)> = indices
+                let removed: Vec<(usize, Item)> = indices
                     .iter()
                     .rev()
                     .map(|&i| (i, self.items.remove(i)))
@@ -269,7 +430,6 @@ impl Board {
                     old.push(Geometry {
                         id: it.id,
                         position: it.position,
-                        scale: it.scale,
                     });
                 }
                 for i in indices {
@@ -282,10 +442,7 @@ impl Board {
                 let ids: Vec<ItemId> = geoms.iter().map(|g| g.id).collect();
                 let indices = self.indices_of(&ids)?;
                 for g in &geoms {
-                    let valid = g.position.x.is_finite()
-                        && g.position.y.is_finite()
-                        && g.scale.is_finite()
-                        && g.scale > 0.0;
+                    let valid = g.position.x.is_finite() && g.position.y.is_finite();
                     if !valid {
                         return Err(BoardError::InvalidGeometry(g.id));
                     }
@@ -296,10 +453,8 @@ impl Board {
                     old.push(Geometry {
                         id: it.id,
                         position: it.position,
-                        scale: it.scale,
                     });
                     it.position = g.position;
-                    it.scale = g.scale;
                 }
                 // Restore in reverse so duplicate ids end up at their original values.
                 old.reverse();
@@ -309,7 +464,7 @@ impl Board {
                 if order.len() != self.items.len() {
                     return Err(BoardError::InvalidOrder);
                 }
-                let mut by_id: HashMap<ItemId, &ImageItem> =
+                let mut by_id: HashMap<ItemId, &Item> =
                     self.items.iter().map(|i| (i.id, i)).collect();
                 let mut new_items = Vec::with_capacity(order.len());
                 for id in &order {
@@ -334,7 +489,7 @@ impl Board {
                         return Err(BoardError::InvalidGeometry(it.id));
                     }
                     let current = &self.items[i];
-                    if it.asset != current.asset || it.size != current.size {
+                    if !current.can_be_replaced_by(it) {
                         return Err(BoardError::ImmutableField(it.id));
                     }
                 }
@@ -400,7 +555,7 @@ impl Board {
         self.items
             .iter()
             .filter(|i| ids.contains(&i.id))
-            .map(ImageItem::bounds)
+            .map(Item::bounds)
             .reduce(|a, b| a.union(&b))
     }
 
@@ -428,7 +583,7 @@ impl Board {
     pub fn bounds(&self) -> Option<Rect> {
         self.items
             .iter()
-            .map(ImageItem::bounds)
+            .map(Item::bounds)
             .reduce(|a, b| a.union(&b))
     }
 
@@ -461,9 +616,28 @@ pub fn row_layout(sizes: &[Vec2], center: Vec2, gap: f64) -> Vec<Vec2> {
         .collect()
 }
 
+/// Test-only shorthand for the image data of an item known to be an image.
+#[cfg(test)]
+pub(crate) trait TestImage {
+    fn im(&self) -> &ImageData;
+    fn imm(&mut self) -> &mut ImageData;
+}
+
+#[cfg(test)]
+impl TestImage for Item {
+    fn im(&self) -> &ImageData {
+        self.as_image().expect("test item is an image")
+    }
+    fn imm(&mut self) -> &mut ImageData {
+        self.as_image_mut().expect("test item is an image")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::board::{ImageData, ItemKind, TestImage};
 
     #[test]
     fn row_layout_empty() {
@@ -484,14 +658,16 @@ mod tests {
         assert_eq!(p, vec![Vec2::new(-75.0, -50.0), Vec2::new(35.0, -50.0)]);
     }
 
-    fn item(board: &mut Board, pos: (f64, f64), size: (f64, f64)) -> ImageItem {
-        ImageItem {
+    fn item(board: &mut Board, pos: (f64, f64), size: (f64, f64)) -> Item {
+        Item {
             id: board.alloc_id(),
-            asset: AssetId::from_bytes(b"x"),
             position: Vec2::new(pos.0, pos.1),
-            size: Vec2::new(size.0, size.1),
-            scale: 1.0,
-            look: Default::default(),
+            kind: ItemKind::Image(ImageData {
+                asset: AssetId::from_bytes(b"x"),
+                size: Vec2::new(size.0, size.1),
+                scale: 1.0,
+                look: Default::default(),
+            }),
         }
     }
 
@@ -508,7 +684,7 @@ mod tests {
     fn item_bounds_include_scale() {
         let mut b = Board::new();
         let mut it = item(&mut b, (10.0, 20.0), (100.0, 50.0));
-        it.scale = 0.5;
+        it.imm().scale = 0.5;
         let r = it.bounds();
         assert_eq!(r.min, Vec2::new(10.0, 20.0));
         assert_eq!(r.max, Vec2::new(60.0, 45.0));
@@ -527,8 +703,8 @@ mod tests {
         let mut b = Board::new();
         let first = item(&mut b, (0.0, 0.0), (10.0, 10.0));
         let second = item(&mut b, (5.0, 5.0), (10.0, 10.0));
-        b.apply(Command::AddImage(first.clone())).unwrap();
-        b.apply(Command::AddImage(second.clone())).unwrap();
+        b.apply(Command::AddItem(first.clone())).unwrap();
+        b.apply(Command::AddItem(second.clone())).unwrap();
         assert_eq!(b.items(), &[first, second]);
     }
 
@@ -539,7 +715,7 @@ mod tests {
         let mut b = Board::new();
         for x in [0.0, 20.0, 40.0] {
             let it = item(&mut b, (x, 0.0), (10.0, 10.0));
-            b.apply(Command::AddImage(it)).unwrap();
+            b.apply(Command::AddItem(it)).unwrap();
         }
         b
     }
@@ -564,7 +740,7 @@ mod tests {
         let it = item(&mut b, (0.0, 50.0), (5.0, 5.0));
         let id = it.id;
         assert_eq!(
-            b.apply(Command::AddImage(it)).unwrap(),
+            b.apply(Command::AddItem(it)).unwrap(),
             Command::Remove(vec![id])
         );
     }
@@ -610,12 +786,15 @@ mod tests {
         let g = Geometry {
             id: ItemId(2),
             position: Vec2::new(-1.0, -1.0),
-            scale: 3.0,
         };
         let mut b = three();
         b.apply(Command::SetGeometry(vec![g])).unwrap();
         let it = b.item(ItemId(2)).unwrap();
-        assert_eq!((it.position, it.scale), (g.position, 3.0));
+        assert_eq!(
+            (it.position, it.im().scale),
+            (g.position, 1.0),
+            "SetGeometry only moves"
+        );
         assert_roundtrip(three(), Command::SetGeometry(vec![g]));
     }
 
@@ -674,7 +853,7 @@ mod tests {
         let mut b = Board::new();
         let mut it = item(&mut b, (0.1, 0.7), (10.0, 10.0));
         it.id = ItemId(0);
-        b.apply(Command::AddImage(it)).unwrap();
+        b.apply(Command::AddItem(it)).unwrap();
         let before = b.items().to_vec();
         let inverse = b
             .apply(Command::Move {
@@ -693,7 +872,7 @@ mod tests {
         let mut it = item(&mut b.clone(), (0.0, 0.0), (1.0, 1.0));
         it.id = ItemId(100);
         let res = b.apply(Command::Batch(vec![
-            Command::AddImage(it),
+            Command::AddItem(it),
             Command::Remove(vec![ItemId(7)]),
         ]));
         assert!(res.is_err());
@@ -704,18 +883,18 @@ mod tests {
     fn local_and_display_size_with_crop_and_rotation() {
         let mut b = Board::new();
         let mut it = item(&mut b, (0.0, 0.0), (200.0, 100.0));
-        it.scale = 2.0;
-        assert_eq!(it.local_size(), Vec2::new(400.0, 200.0));
-        it.look.crop = Some(Rect::from_origin_size(
+        it.imm().scale = 2.0;
+        assert_eq!(it.im().local_size(), Vec2::new(400.0, 200.0));
+        it.imm().look.crop = Some(Rect::from_origin_size(
             Vec2::new(0.5, 0.0),
             Vec2::new(0.5, 0.5),
         ));
-        assert_eq!(it.local_size(), Vec2::new(200.0, 100.0));
+        assert_eq!(it.im().local_size(), Vec2::new(200.0, 100.0));
         assert_eq!(it.display_size(), Vec2::new(200.0, 100.0));
-        it.look.quarter_turns = 1;
+        it.imm().look.quarter_turns = 1;
         assert_eq!(it.display_size(), Vec2::new(100.0, 200.0));
         assert_eq!(it.bounds().size(), Vec2::new(100.0, 200.0));
-        it.look.quarter_turns = 2;
+        it.imm().look.quarter_turns = 2;
         assert_eq!(it.display_size(), Vec2::new(200.0, 100.0));
     }
 
@@ -723,8 +902,8 @@ mod tests {
     fn replace_and_inverse() {
         let mut b = three();
         let mut new = b.item(ItemId(1)).unwrap().clone();
-        new.look.grayscale = true;
-        new.look.quarter_turns = 3;
+        new.imm().look.grayscale = true;
+        new.imm().look.quarter_turns = 3;
         new.position = Vec2::new(-5.0, -5.0);
         b.apply(Command::Replace(vec![new.clone()])).unwrap();
         assert_eq!(b.item(ItemId(1)), Some(&new));
@@ -755,7 +934,7 @@ mod tests {
         let mut b = three();
         let before = b.items().to_vec();
         let mut bad_look = before[0].clone();
-        bad_look.look.quarter_turns = 5;
+        bad_look.imm().look.quarter_turns = 5;
         assert_eq!(
             b.apply(Command::Replace(vec![bad_look])),
             Err(BoardError::InvalidGeometry(ItemId(0)))
@@ -767,31 +946,30 @@ mod tests {
             Err(BoardError::InvalidGeometry(ItemId(1)))
         );
         let mut other_asset = before[2].clone();
-        other_asset.asset = AssetId::from_bytes(b"something else");
+        other_asset.imm().asset = AssetId::from_bytes(b"something else");
         assert_eq!(
             b.apply(Command::Replace(vec![other_asset])),
             Err(BoardError::ImmutableField(ItemId(2)))
         );
         let mut other_size = before[2].clone();
-        other_size.size = Vec2::new(1.0, 1.0);
+        other_size.imm().size = Vec2::new(1.0, 1.0);
         assert_eq!(
             b.apply(Command::Replace(vec![other_size])),
             Err(BoardError::ImmutableField(ItemId(2)))
         );
         let g = Geometry {
             id: ItemId(0),
-            position: Vec2::ZERO,
-            scale: 0.0,
+            position: Vec2::new(f64::INFINITY, 0.0),
         };
         assert_eq!(
             b.apply(Command::SetGeometry(vec![g])),
             Err(BoardError::InvalidGeometry(ItemId(0)))
         );
         let mut new = item(&mut b, (0.0, 0.0), (10.0, 10.0));
-        new.scale = -1.0;
+        new.imm().scale = -1.0;
         let new_id = new.id;
         assert_eq!(
-            b.apply(Command::AddImage(new)),
+            b.apply(Command::AddItem(new)),
             Err(BoardError::InvalidGeometry(new_id))
         );
         assert_eq!(b.items(), &before[..]);
@@ -799,9 +977,9 @@ mod tests {
 
     #[test]
     fn items_without_look_deserialize_with_defaults() {
-        let json = r#"{"id":3,"asset":"ab","position":{"x":1.0,"y":2.0},"size":{"x":3.0,"y":4.0},"scale":1.0}"#;
-        let it: ImageItem = serde_json::from_str(json).unwrap();
-        assert_eq!(it.look, Look::default());
+        let json = r#"{"id":3,"type":"image","asset":"ab","position":{"x":1.0,"y":2.0},"size":{"x":3.0,"y":4.0},"scale":1.0}"#;
+        let it: Item = serde_json::from_str(json).unwrap();
+        assert_eq!(it.im().look, Look::default());
     }
 
     #[test]
@@ -816,8 +994,8 @@ mod tests {
             (0, unit(0.0, 0.0, 0.0, 0.5)),
         ] {
             let mut it = base.clone();
-            it.look.quarter_turns = turns;
-            it.look.crop = crop;
+            it.imm().look.quarter_turns = turns;
+            it.imm().look.crop = crop;
             assert_eq!(
                 Board::from_items(vec![it.clone()]),
                 Err(BoardError::InvalidGeometry(it.id)),
@@ -833,7 +1011,7 @@ mod tests {
         let mut b = three();
         let top = item(&mut b, (5.0, 5.0), (10.0, 10.0));
         let top_id = top.id;
-        b.apply(Command::AddImage(top)).unwrap();
+        b.apply(Command::AddItem(top)).unwrap();
         assert_eq!(b.hit_test(Vec2::new(7.0, 7.0)), Some(top_id));
         assert_eq!(b.hit_test(Vec2::new(1.0, 1.0)), Some(ItemId(0)));
         assert_eq!(b.hit_test(Vec2::new(15.0, 1.0)), None);
@@ -858,7 +1036,7 @@ mod tests {
     fn z_order_helpers() {
         let mut b = three();
         let extra = item(&mut b, (0.0, 0.0), (1.0, 1.0));
-        b.apply(Command::AddImage(extra)).unwrap(); // order: 0 1 2 3
+        b.apply(Command::AddItem(extra)).unwrap(); // order: 0 1 2 3
         let front = b.order_bring_to_front(&[ItemId(2), ItemId(0)]);
         assert_eq!(front, vec![ItemId(1), ItemId(3), ItemId(0), ItemId(2)]);
         let back = b.order_send_to_back(&[ItemId(3), ItemId(1)]);
@@ -869,9 +1047,9 @@ mod tests {
     fn add_image_rejects_duplicate_id() {
         let mut b = Board::new();
         let it = item(&mut b, (0.0, 0.0), (10.0, 10.0));
-        b.apply(Command::AddImage(it.clone())).unwrap();
+        b.apply(Command::AddItem(it.clone())).unwrap();
         assert_eq!(
-            b.apply(Command::AddImage(it.clone())),
+            b.apply(Command::AddItem(it.clone())),
             Err(BoardError::DuplicateId(it.id))
         );
         assert_eq!(b.items().len(), 1);
@@ -883,7 +1061,7 @@ mod tests {
         let mut b = Board::new();
         let mut it = item(&mut b, (0.0, 0.0), (1.0, 1.0));
         it.id = ItemId(41);
-        b.apply(Command::AddImage(it)).unwrap();
+        b.apply(Command::AddItem(it)).unwrap();
         assert!(b.alloc_id().0 > 41);
     }
 
@@ -897,8 +1075,8 @@ mod tests {
         let mut b = Board::new();
         let a = item(&mut b, (0.0, 0.0), (10.0, 10.0));
         let c = item(&mut b, (-5.0, 20.0), (10.0, 10.0));
-        b.apply(Command::AddImage(a)).unwrap();
-        b.apply(Command::AddImage(c)).unwrap();
+        b.apply(Command::AddItem(a)).unwrap();
+        b.apply(Command::AddItem(c)).unwrap();
         let r = b.bounds().unwrap();
         assert_eq!(r.min, Vec2::new(-5.0, 0.0));
         assert_eq!(r.max, Vec2::new(10.0, 30.0));
@@ -914,8 +1092,8 @@ mod tests {
         let mut b = Board::new();
         let a = item(&mut b, (0.0, 10.0), (100.0, 50.0));
         let c = item(&mut b, (30.0, -40.0), (100.0, 50.0));
-        b.apply(Command::AddImage(a)).unwrap();
-        b.apply(Command::AddImage(c)).unwrap();
+        b.apply(Command::AddItem(a)).unwrap();
+        b.apply(Command::AddItem(c)).unwrap();
         assert_eq!(b.next_placement(20.0), Vec2::new(150.0, -40.0));
     }
 
@@ -956,7 +1134,7 @@ mod tests {
         let mut scratch = Board::new();
         let good = item(&mut scratch, (0.0, 0.0), (10.0, 10.0));
         let bad_values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
-        let mut cases: Vec<ImageItem> = Vec::new();
+        let mut cases: Vec<Item> = Vec::new();
         for v in bad_values {
             let mut it = good.clone();
             it.position.x = v;
@@ -967,13 +1145,13 @@ mod tests {
         }
         for v in bad_values.into_iter().chain([0.0, -0.0, -1.0]) {
             let mut it = good.clone();
-            it.size.x = v;
+            it.imm().size.x = v;
             cases.push(it);
             let mut it = good.clone();
-            it.size.y = v;
+            it.imm().size.y = v;
             cases.push(it);
             let mut it = good.clone();
-            it.scale = v;
+            it.imm().scale = v;
             cases.push(it);
         }
         for bad in cases {
@@ -991,16 +1169,16 @@ mod tests {
     fn from_items_accepts_extreme_but_valid_geometry() {
         let mut scratch = Board::new();
         let mut it = item(&mut scratch, (-1e300, 1e300), (1e-300, 1e300));
-        it.scale = 1e-300;
+        it.imm().scale = 1e-300;
         assert!(Board::from_items(vec![it.clone()]).is_ok());
-        it.scale = 1e300;
+        it.imm().scale = 1e300;
         assert!(Board::from_items(vec![it]).is_ok());
     }
 
     #[test]
     fn command_roundtrips_through_serde() {
         let mut b = Board::new();
-        let cmd = Command::AddImage(item(&mut b, (1.5, 2.5), (3.0, 4.0)));
+        let cmd = Command::AddItem(item(&mut b, (1.5, 2.5), (3.0, 4.0)));
         let json = serde_json::to_string(&cmd).unwrap();
         let back: Command = serde_json::from_str(&json).unwrap();
         assert_eq!(back, cmd);

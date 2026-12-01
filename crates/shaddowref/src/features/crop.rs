@@ -13,7 +13,7 @@
 use crate::canvas::CanvasWidget;
 use gtk::{gdk, graphene, gsk, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::board::{Command, ImageItem, ItemId};
+use shaddowref_core::board::{Command, Item, ItemId};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::crop::{self, CropHandle};
 use shaddowref_core::geometry::{Rect, Vec2};
@@ -33,11 +33,11 @@ pub struct CropSession {
     pub id: ItemId,
     /// The item as it was when crop mode started. If the board's item no longer equals it,
     /// the session is dropped (see `CanvasWidget::crop_session`).
-    pub original: ImageItem,
+    pub original: Item,
     /// `CanvasWidget::generation` when the session started.
     pub generation: u64,
     /// The uncropped item, positioned so the current crop region stays in place.
-    pub full: ImageItem,
+    pub full: Item,
     /// The crop frame in world coordinates, inside `full.bounds()`.
     pub frame: Rect,
 }
@@ -48,7 +48,8 @@ pub fn start(canvas: &CanvasWidget) {
         tracing::info!("crop: select exactly one image (got {})", sel.len());
         return;
     };
-    let Some(original) = canvas.item(id) else {
+    let Some(original) = canvas.item(id).filter(|it| it.as_image().is_some()) else {
+        tracing::info!("crop: only images can be cropped");
         return;
     };
     let full = crop::uncropped(&original);
@@ -65,10 +66,10 @@ pub fn start(canvas: &CanvasWidget) {
 
 pub fn reset(canvas: &CanvasWidget) {
     let sel = canvas.selection();
-    let items: Vec<ImageItem> = sel
+    let items: Vec<Item> = sel
         .iter()
         .filter_map(|&id| canvas.item(id))
-        .filter(|it| it.look.crop.is_some())
+        .filter(|it| it.as_image().is_some_and(|img| img.look.crop.is_some()))
         .map(|it| crop::uncropped(&it))
         .collect();
     if items.is_empty() {
@@ -90,7 +91,11 @@ pub fn apply(canvas: &CanvasWidget) {
     };
     canvas.replace_crop_session(None);
     let new_crop = crop::world_rect_to_source(&s.original, &s.frame);
-    if crop::same_crop(&new_crop, &s.original.look.crop_or_full()) {
+    let old_crop = s
+        .original
+        .as_image()
+        .map_or_else(crop::unit_rect, |img| img.look.crop_or_full());
+    if crop::same_crop(&new_crop, &old_crop) {
         return;
     }
     let item = crop::with_crop(&s.original, &new_crop);

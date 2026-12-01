@@ -1,6 +1,6 @@
 //! Pure geometry for interactive editing: selection handles, scaling, and drag previews.
 
-use crate::board::{Board, Command, Geometry, ImageItem, ItemId};
+use crate::board::{Board, Command, Item, ItemId};
 use crate::geometry::{Rect, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,25 +66,33 @@ pub fn scale_factor_for_drag(
 }
 
 /// The item turned by a quarter (clockwise if `clockwise`), keeping its center in place.
-pub fn rotated(item: &ImageItem, clockwise: bool) -> ImageItem {
+/// Non-image items are returned unchanged.
+pub fn rotated(item: &Item, clockwise: bool) -> Item {
     let center = item.bounds().center();
     let mut it = item.clone();
+    let Some(img) = it.as_image_mut() else {
+        return it;
+    };
     let step = if clockwise { 1 } else { 3 };
-    it.look.quarter_turns = (it.look.quarter_turns + step) % 4;
+    img.look.quarter_turns = (img.look.quarter_turns + step) % 4;
     it.position = center - it.display_size() / 2.0;
     it
 }
 
 /// The item mirrored horizontally (`horizontal`) or vertically, as seen on screen.
 /// Accounts for rotation: a horizontal flip of a quarter-turned image flips its source vertically.
-pub fn flipped(item: &ImageItem, horizontal: bool) -> ImageItem {
+/// Non-image items are returned unchanged.
+pub fn flipped(item: &Item, horizontal: bool) -> Item {
     let mut it = item.clone();
+    let Some(img) = it.as_image_mut() else {
+        return it;
+    };
     // Flips apply to the source before rotation; a quarter turn swaps the screen axes.
-    let source_horizontal = horizontal != (it.look.quarter_turns % 2 == 1);
+    let source_horizontal = horizontal != (img.look.quarter_turns % 2 == 1);
     if source_horizontal {
-        it.look.flip_h = !it.look.flip_h;
+        img.look.flip_h = !img.look.flip_h;
     } else {
-        it.look.flip_v = !it.look.flip_v;
+        img.look.flip_v = !img.look.flip_v;
     }
     it
 }
@@ -98,16 +106,15 @@ pub enum Preview {
 
 impl Preview {
     /// The item as it would look with this preview applied.
-    pub fn apply_to(&self, item: &ImageItem) -> ImageItem {
-        let mut it = item.clone();
+    pub fn apply_to(&self, item: &Item) -> Item {
         match *self {
-            Preview::Move(delta) => it.position += delta,
-            Preview::Scale { anchor, factor } => {
-                it.position = anchor + (it.position - anchor) * factor;
-                it.scale *= factor;
+            Preview::Move(delta) => {
+                let mut it = item.clone();
+                it.position += delta;
+                it
             }
+            Preview::Scale { anchor, factor } => item.resized_about(anchor, factor),
         }
-        it
     }
 
     /// The command that commits this preview for `ids`. `None` if it would change nothing.
@@ -127,19 +134,12 @@ impl Preview {
             }
             Preview::Scale { factor: 1.0, .. } => None,
             Preview::Scale { .. } => {
-                let geoms: Vec<Geometry> = ids
+                let items: Vec<Item> = ids
                     .iter()
                     .filter_map(|&id| board.item(id))
-                    .map(|it| {
-                        let p = self.apply_to(it);
-                        Geometry {
-                            id: p.id,
-                            position: p.position,
-                            scale: p.scale,
-                        }
-                    })
+                    .map(|it| self.apply_to(it))
                     .collect();
-                (!geoms.is_empty()).then_some(Command::SetGeometry(geoms))
+                (!items.is_empty()).then_some(Command::Replace(items))
             }
         }
     }
@@ -170,6 +170,8 @@ pub fn commit_drag(
 mod tests {
     use super::*;
     use crate::board::AssetId;
+    #[allow(unused_imports)]
+    use crate::board::{ImageData, ItemKind, TestImage};
 
     const EPS: f64 = 1e-9;
 
@@ -177,14 +179,16 @@ mod tests {
         Rect::from_origin_size(Vec2::new(10.0, 20.0), Vec2::new(100.0, 50.0))
     }
 
-    fn item(id: u64, pos: (f64, f64), scale: f64) -> ImageItem {
-        ImageItem {
+    fn item(id: u64, pos: (f64, f64), scale: f64) -> Item {
+        Item {
             id: ItemId(id),
-            asset: AssetId::from_bytes(b"x"),
             position: Vec2::new(pos.0, pos.1),
-            size: Vec2::new(100.0, 50.0),
-            scale,
-            look: Default::default(),
+            kind: ItemKind::Image(ImageData {
+                asset: AssetId::from_bytes(b"x"),
+                size: Vec2::new(100.0, 50.0),
+                scale,
+                look: Default::default(),
+            }),
         }
     }
 
@@ -193,33 +197,33 @@ mod tests {
         let it = item(0, (10.0, 20.0), 1.0); // 100 x 50
         let center = it.bounds().center();
         let r = rotated(&it, true);
-        assert_eq!(r.look.quarter_turns, 1);
+        assert_eq!(r.im().look.quarter_turns, 1);
         assert_eq!(r.bounds().size(), Vec2::new(50.0, 100.0));
         assert!((r.bounds().center() - center).length() < 1e-9);
         let back = rotated(&r, false);
-        assert_eq!(back.look.quarter_turns, 0);
+        assert_eq!(back.im().look.quarter_turns, 0);
         assert!((back.position - it.position).length() < 1e-9);
         let ccw = rotated(&it, false);
-        assert_eq!(ccw.look.quarter_turns, 3);
+        assert_eq!(ccw.im().look.quarter_turns, 3);
         let mut four = it.clone();
         for _ in 0..4 {
             four = rotated(&four, true);
         }
-        assert_eq!(four.look.quarter_turns, 0);
+        assert_eq!(four.im().look.quarter_turns, 0);
     }
 
     #[test]
     fn flip_toggles_and_respects_rotation() {
         let it = item(0, (0.0, 0.0), 1.0);
         let h = flipped(&it, true);
-        assert!(h.look.flip_h && !h.look.flip_v);
+        assert!(h.im().look.flip_h && !h.im().look.flip_v);
         assert_eq!(h.bounds(), it.bounds(), "flipping doesn't move the image");
-        assert!(!flipped(&h, true).look.flip_h, "flip twice = identity");
+        assert!(!flipped(&h, true).im().look.flip_h, "flip twice = identity");
         let mut turned = it.clone();
-        turned.look.quarter_turns = 1;
+        turned.imm().look.quarter_turns = 1;
         let th = flipped(&turned, true);
         assert!(
-            th.look.flip_v && !th.look.flip_h,
+            th.im().look.flip_v && !th.im().look.flip_h,
             "on-screen horizontal = source vertical when turned"
         );
     }
@@ -293,7 +297,7 @@ mod tests {
         let it = item(0, (10.0, 10.0), 1.0);
         let moved = Preview::Move(Vec2::new(5.0, -5.0)).apply_to(&it);
         assert_eq!(moved.position, Vec2::new(15.0, 5.0));
-        assert_eq!(moved.scale, 1.0);
+        assert_eq!(moved.im().scale, 1.0);
     }
 
     #[test]
@@ -305,7 +309,7 @@ mod tests {
         };
         let s = p.apply_to(&it);
         assert_eq!(s.position, Vec2::new(20.0, 20.0));
-        assert_eq!(s.scale, 2.0);
+        assert_eq!(s.im().scale, 2.0);
         // An item at the anchor keeps its corner there.
         let at_anchor = item(1, (0.0, 0.0), 0.5);
         assert_eq!(p.apply_to(&at_anchor).position, Vec2::ZERO);
@@ -314,9 +318,9 @@ mod tests {
     #[test]
     fn preview_commits_to_matching_command() {
         let mut b = Board::new();
-        b.apply(Command::AddImage(item(0, (10.0, 10.0), 1.0)))
+        b.apply(Command::AddItem(item(0, (10.0, 10.0), 1.0)))
             .unwrap();
-        b.apply(Command::AddImage(item(1, (200.0, 10.0), 1.0)))
+        b.apply(Command::AddItem(item(1, (200.0, 10.0), 1.0)))
             .unwrap();
         let ids = [ItemId(0), ItemId(1)];
 
@@ -333,25 +337,18 @@ mod tests {
             anchor: Vec2::ZERO,
             factor: 2.0,
         };
-        let Some(Command::SetGeometry(gs)) = sc.to_command(&b, &ids) else {
-            panic!("expected SetGeometry");
+        let Some(Command::Replace(items)) = sc.to_command(&b, &ids) else {
+            panic!("expected Replace");
         };
-        assert_eq!(gs.len(), 2);
-        assert_eq!(
-            gs[0],
-            Geometry {
-                id: ItemId(0),
-                position: Vec2::new(20.0, 20.0),
-                scale: 2.0
-            }
-        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].position, Vec2::new(20.0, 20.0));
+        assert_eq!(items[0].im().scale, 2.0);
     }
 
     fn two_items() -> Board {
         let mut b = Board::new();
-        b.apply(Command::AddImage(item(0, (0.0, 0.0), 1.0)))
-            .unwrap();
-        b.apply(Command::AddImage(item(1, (200.0, 0.0), 1.0)))
+        b.apply(Command::AddItem(item(0, (0.0, 0.0), 1.0))).unwrap();
+        b.apply(Command::AddItem(item(1, (200.0, 0.0), 1.0)))
             .unwrap();
         b
     }
@@ -400,8 +397,7 @@ mod tests {
     #[test]
     fn no_op_previews_produce_no_command() {
         let mut b = Board::new();
-        b.apply(Command::AddImage(item(0, (0.0, 0.0), 1.0)))
-            .unwrap();
+        b.apply(Command::AddItem(item(0, (0.0, 0.0), 1.0))).unwrap();
         let ids = [ItemId(0)];
         assert_eq!(Preview::Move(Vec2::ZERO).to_command(&b, &ids), None);
         assert_eq!(

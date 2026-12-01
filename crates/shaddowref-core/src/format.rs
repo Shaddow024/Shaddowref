@@ -3,7 +3,7 @@
 //! `board.json` is deflate-compressed and written first. Image originals are stored
 //! uncompressed (they are already compressed) and deduplicated by content hash.
 
-use crate::board::{AssetId, Board, ImageItem};
+use crate::board::{AssetId, Board, Item};
 use crate::geometry::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-pub const FORMAT_VERSION: u32 = 1;
+/// Version 2: items are tagged elements (`"type": "image" | "note"`). Version 1 files
+/// (images only, untagged) are migrated on read.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Value of the `format` marker in `board.json`.
 const FORMAT_MARKER: &str = "shaddowref";
@@ -37,7 +39,7 @@ pub struct View {
 /// Everything in a board file except the image bytes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Document {
-    pub items: Vec<ImageItem>,
+    pub items: Vec<Item>,
     pub view: Option<View>,
 }
 
@@ -74,7 +76,7 @@ struct Manifest {
     format: String,
     version: u32,
     view: Option<View>,
-    items: Vec<ImageItem>,
+    items: Vec<Item>,
     assets: Vec<AssetEntry>,
 }
 
@@ -98,13 +100,28 @@ pub fn sniff_extension(bytes: &[u8]) -> &'static str {
 }
 
 /// Distinct assets referenced by `items`, in first-use order.
-fn referenced_assets(items: &[ImageItem]) -> Vec<&AssetId> {
+fn referenced_assets(items: &[Item]) -> Vec<&AssetId> {
     let mut seen = HashSet::new();
     items
         .iter()
-        .map(|i| &i.asset)
+        .filter_map(Item::asset)
         .filter(|id| seen.insert(*id))
         .collect()
+}
+
+/// Bring an older `board.json` to the current shape.
+fn migrate(mut value: serde_json::Value, version: u64) -> serde_json::Value {
+    if version < 2
+        && let Some(items) = value.get_mut("items").and_then(|i| i.as_array_mut())
+    {
+        // v1 items were all images and carried no type tag.
+        for item in items {
+            if let Some(obj) = item.as_object_mut() {
+                obj.entry("type").or_insert_with(|| "image".into());
+            }
+        }
+    }
+    value
 }
 
 /// A manifest path must be a plain relative path inside the archive.
@@ -197,7 +214,7 @@ fn read_shref_with_limit<R: Read + Seek>(
             u32::try_from(version).unwrap_or(u32::MAX),
         ));
     }
-    let manifest: Manifest = serde_json::from_value(value)?;
+    let manifest: Manifest = serde_json::from_value(migrate(value, version))?;
     if manifest.assets.iter().any(|a| !is_safe_entry_path(&a.file)) {
         return Err(FormatError::NotABoard);
     }
@@ -313,6 +330,8 @@ pub fn load(path: &Path) -> Result<(Document, HashMap<AssetId, AssetBytes>), For
 mod tests {
     use super::*;
     use crate::board::{BoardError, ItemId};
+    #[allow(unused_imports)]
+    use crate::board::{ImageData, ItemKind, TestImage};
     use std::io::Cursor;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake png data";
@@ -323,14 +342,16 @@ mod tests {
         (AssetId::from_bytes(bytes), Arc::from(bytes))
     }
 
-    fn item(id: u64, bytes: &[u8], pos: (f64, f64), scale: f64) -> ImageItem {
-        ImageItem {
+    fn item(id: u64, bytes: &[u8], pos: (f64, f64), scale: f64) -> Item {
+        Item {
             id: ItemId(id),
-            asset: AssetId::from_bytes(bytes),
             position: Vec2::new(pos.0, pos.1),
-            size: Vec2::new(640.0, 480.0),
-            scale,
-            look: Default::default(),
+            kind: ItemKind::Image(ImageData {
+                asset: AssetId::from_bytes(bytes),
+                size: Vec2::new(640.0, 480.0),
+                scale,
+                look: Default::default(),
+            }),
         }
     }
 
@@ -378,7 +399,7 @@ mod tests {
         z.finish().unwrap().into_inner()
     }
 
-    fn manifest_json(version: u32, items: &[ImageItem], assets: &[(&AssetId, &str)]) -> Vec<u8> {
+    fn manifest_json(version: u32, items: &[Item], assets: &[(&AssetId, &str)]) -> Vec<u8> {
         let assets: Vec<_> = assets
             .iter()
             .map(|(id, file)| serde_json::json!({"id": id, "file": file}))
@@ -406,6 +427,52 @@ mod tests {
     }
 
     // ---- sniffing ----
+
+    #[test]
+    fn version_1_boards_are_migrated() {
+        let json = br#"{"format":"shaddowref","version":1,"view":null,
+            "items":[{"id":0,"asset":"ASSET","position":{"x":1.0,"y":2.0},"size":{"x":3.0,"y":4.0},"scale":1.5}],
+            "assets":[{"id":"ASSET","file":"images/a.png"}]}"#;
+        let bytes = PNG;
+        let id = AssetId::from_bytes(bytes);
+        let json = String::from_utf8_lossy(json).replace("ASSET", id.as_str());
+        let mut cur = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut cur);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("board.json", opts).unwrap();
+            std::io::Write::write_all(&mut zip, json.as_bytes()).unwrap();
+            zip.start_file("images/a.png", opts).unwrap();
+            std::io::Write::write_all(&mut zip, bytes).unwrap();
+            zip.finish().unwrap();
+        }
+        cur.set_position(0);
+        let (doc, assets) = read_shref(cur).unwrap();
+        assert_eq!(doc.items.len(), 1);
+        let img = doc.items[0].as_image().expect("v1 items become images");
+        assert_eq!((img.scale, img.asset.clone()), (1.5, id.clone()));
+        assert!(assets.contains_key(&id));
+    }
+
+    #[test]
+    fn notes_round_trip_without_assets() {
+        let note = Item::note(
+            crate::board::ItemId(7),
+            Vec2::new(5.0, 6.0),
+            "hello **world**",
+            Vec2::new(200.0, 80.0),
+        );
+        let doc = Document {
+            items: vec![note.clone()],
+            view: None,
+        };
+        let mut cur = std::io::Cursor::new(Vec::new());
+        write_shref(&mut cur, &doc, &HashMap::new()).unwrap();
+        cur.set_position(0);
+        let (back, assets) = read_shref(cur).unwrap();
+        assert_eq!(back.items, vec![note]);
+        assert!(assets.is_empty());
+    }
 
     #[test]
     fn sniff_extension_by_magic() {
@@ -536,7 +603,7 @@ mod tests {
     #[test]
     fn read_missing_asset_file_errors() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
-        let id = it.asset.clone();
+        let id = it.im().asset.clone();
         let file = format!("images/{id}.png");
         let json = manifest_json(1, &[it], &[(&id, &file)]);
         match read_vec(raw_zip(&[(BOARD_JSON, &json)])) {
@@ -548,7 +615,7 @@ mod tests {
     #[test]
     fn read_missing_manifest_entry_errors() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
-        let id = it.asset.clone();
+        let id = it.im().asset.clone();
         let json = manifest_json(1, &[it], &[]);
         let file = format!("images/{id}.png");
         match read_vec(raw_zip(&[(BOARD_JSON, &json), (&file, PNG)])) {
@@ -560,7 +627,7 @@ mod tests {
     #[test]
     fn read_uses_manifest_file_path() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
-        let id = it.asset.clone();
+        let id = it.im().asset.clone();
         let json = manifest_json(
             1,
             std::slice::from_ref(&it),
@@ -578,7 +645,7 @@ mod tests {
     #[test]
     fn corrupt_asset_is_detected() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
-        let id = it.asset.clone();
+        let id = it.im().asset.clone();
         let file = format!("images/{id}.png");
         let json = manifest_json(1, &[it], &[(&id, &file)]);
         let mut tampered = PNG.to_vec();
@@ -651,7 +718,7 @@ mod tests {
     #[test]
     fn path_traversal_in_manifest_is_rejected() {
         let it = item(0, PNG, (0.0, 0.0), 1.0);
-        let id = it.asset.clone();
+        let id = it.im().asset.clone();
         for bad in [
             "../evil.png",
             "images/../../evil.png",
@@ -675,7 +742,7 @@ mod tests {
     fn duplicate_item_ids_are_rejected() {
         let a = item(3, PNG, (0.0, 0.0), 1.0);
         let b = item(3, PNG, (5.0, 0.0), 1.0);
-        let id = a.asset.clone();
+        let id = a.im().asset.clone();
         let file = format!("images/{id}.png");
         let json = manifest_json(1, &[a, b], &[(&id, &file)]);
         assert!(matches!(
@@ -688,11 +755,9 @@ mod tests {
 
     /// Archive with one item whose image entry holds `data` (stored, or deflated if `deflate`).
     fn single_image_zip(data: &[u8], deflate: bool) -> (Vec<u8>, String) {
-        let it = ImageItem {
-            asset: AssetId::from_bytes(data),
-            ..item(0, PNG, (0.0, 0.0), 1.0)
-        };
-        let id = it.asset.clone();
+        let mut it = item(0, PNG, (0.0, 0.0), 1.0);
+        it.imm().asset = AssetId::from_bytes(data);
+        let id = it.im().asset.clone();
         let file = format!("images/{id}.png");
         let json = manifest_json(1, &[it], &[(&id, &file)]);
         let mut z = ZipWriter::new(Cursor::new(Vec::new()));
@@ -747,16 +812,14 @@ mod tests {
         let base = item(4, PNG, (0.0, 0.0), 1.0);
         let mut cases = Vec::new();
         for scale in [0.0, -1.0] {
-            cases.push(ImageItem {
-                scale,
-                ..base.clone()
-            });
+            let mut it = base.clone();
+            it.imm().scale = scale;
+            cases.push(it);
         }
         for size in [Vec2::new(0.0, 10.0), Vec2::new(10.0, -3.0)] {
-            cases.push(ImageItem {
-                size,
-                ..base.clone()
-            });
+            let mut it = base.clone();
+            it.imm().size = size;
+            cases.push(it);
         }
         for it in cases {
             let json = manifest_json(1, std::slice::from_ref(&it), &[(&id, &file)]);
@@ -771,11 +834,9 @@ mod tests {
             );
         }
         // Huge but finite values are valid geometry.
-        let it = ImageItem {
-            position: Vec2::new(-1e300, 1e300),
-            scale: 1e300,
-            ..base.clone()
-        };
+        let mut it = base.clone();
+        it.position = Vec2::new(-1e300, 1e300);
+        it.imm().scale = 1e300;
         let json = manifest_json(1, std::slice::from_ref(&it), &[(&id, &file)]);
         let (doc, _) = read_vec(raw_zip(&[(BOARD_JSON, &json), (&file, PNG)])).unwrap();
         assert_eq!(doc.items, vec![it]);

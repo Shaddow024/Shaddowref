@@ -125,6 +125,11 @@ pub enum Action {
     Arrange,
     ExportPng,
     ToggleClickThrough,
+    AddNote,
+    EditNote,
+    ToggleBold,
+    ToggleUnderline,
+    ShowHelp,
 }
 
 impl Action {
@@ -162,7 +167,44 @@ impl Action {
         Action::Arrange,
         Action::ExportPng,
         Action::ToggleClickThrough,
+        Action::AddNote,
+        Action::EditNote,
+        Action::ToggleBold,
+        Action::ToggleUnderline,
+        Action::ShowHelp,
     ];
+
+    /// Help-overlay groups, in display order.
+    pub const CATEGORIES: &[&str] = &[
+        "Navigation",
+        "Selection & editing",
+        "Images",
+        "Notes",
+        "Files & import",
+        "View",
+    ];
+
+    /// Which [`Action::CATEGORIES`] group this action belongs to.
+    pub fn category(self) -> &'static str {
+        use Action::*;
+        match self {
+            PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut | ZoomReset | FrameAll
+            | FrameSelection => "Navigation",
+            Undo | Redo | DeleteSelection | SelectAll | ClearSelection | BringToFront
+            | SendToBack | Arrange => "Selection & editing",
+            RotateClockwise
+            | RotateCounterClockwise
+            | FlipHorizontal
+            | FlipVertical
+            | ToggleGrayscale
+            | CropImage
+            | ResetCrop => "Images",
+            AddNote | EditNote | ToggleBold | ToggleUnderline => "Notes",
+            NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng | Paste
+            | ImportImages => "Files & import",
+            ToggleClickThrough | ShowHelp => "View",
+        }
+    }
 
     /// Short human-readable label, shown in the space menu.
     pub fn description(self) -> &'static str {
@@ -200,6 +242,11 @@ impl Action {
             Action::Arrange => "Arrange images",
             Action::ExportPng => "Export as PNG…",
             Action::ToggleClickThrough => "Toggle click-through",
+            Action::AddNote => "Add a text note",
+            Action::EditNote => "Edit the selected note",
+            Action::ToggleBold => "Toggle bold (notes)",
+            Action::ToggleUnderline => "Toggle underline (notes)",
+            Action::ShowHelp => "Show all hotkeys",
         }
     }
 
@@ -279,11 +326,18 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("g", Action::ToggleGrayscale),
     ("c", Action::CropImage),
     ("shift+c", Action::ResetCrop),
+    ("Return", Action::EditNote),
+    ("KP_Enter", Action::EditNote),
+    ("ctrl+b", Action::ToggleBold),
+    ("ctrl+u", Action::ToggleUnderline),
+    ("question", Action::ShowHelp),
+    ("F1", Action::ShowHelp),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
 pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("a", Action::ImportImages),
+    ("m", Action::AddNote),
     ("p", Action::Paste),
     ("f", Action::FrameAll),
     ("d", Action::DeleteSelection),
@@ -629,6 +683,11 @@ mod tests {
             "arrange",
             "export-png",
             "toggle-click-through",
+            "add-note",
+            "edit-note",
+            "toggle-bold",
+            "toggle-underline",
+            "show-help",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -653,7 +712,8 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e", "t"
+                "a", "m", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
+                "t"
             ]
         );
     }
@@ -674,6 +734,28 @@ mod tests {
         );
         // Ctrl+O stays coarse zoom-out (guarded generally by default_bindings_do_not_shadow_step_variants).
         assert_eq!(resolve("ctrl+o"), Some((Action::ZoomOut, Step::Coarse)));
+    }
+
+    #[test]
+    fn note_and_help_bindings() {
+        let km = Keymap::default();
+        let leader = |k: &str| km.resolve_leader(&KeyCombo::parse(k).unwrap());
+        assert_eq!(leader("m"), Some(Action::AddNote));
+        assert_eq!(resolve("Return"), Some((Action::EditNote, Step::Normal)));
+        assert_eq!(resolve("ctrl+b"), Some((Action::ToggleBold, Step::Normal)));
+        assert_eq!(
+            resolve("ctrl+u"),
+            Some((Action::ToggleUnderline, Step::Normal))
+        );
+        assert_eq!(resolve("question"), Some((Action::ShowHelp, Step::Normal)));
+        assert_eq!(resolve("F1"), Some((Action::ShowHelp, Step::Normal)));
+    }
+
+    #[test]
+    fn every_action_has_a_category() {
+        for a in Action::ALL {
+            assert!(Action::CATEGORIES.contains(&a.category()), "{a:?}");
+        }
     }
 
     #[test]
@@ -743,11 +825,12 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e", "t"
+                "a", "m", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
+                "t"
             ]
         );
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 15);
+        assert_eq!(km.leader_entries().len(), 16);
     }
 
     #[test]

@@ -99,6 +99,24 @@ impl CanvasWidget {
         self.imp().crop.replace(session)
     }
 
+    /// Run `f` whenever the selection, the board, the file name or the dirty state may have
+    /// changed (e.g. to refresh the info bar). Cheap to call often.
+    pub fn connect_state_changed(&self, f: impl Fn() + 'static) {
+        self.imp().state_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    pub fn notify_state_changed(&self) {
+        // Listeners may read canvas state but must not register new listeners.
+        for f in self.imp().state_listeners.borrow().iter() {
+            f();
+        }
+    }
+
+    /// The active keymap (for the help overlay).
+    pub fn keymap(&self) -> shaddowref_core::keymap::Keymap {
+        self.imp().keymap.borrow().clone()
+    }
+
     pub fn is_click_through(&self) -> bool {
         self.imp().click_through.get()
     }
@@ -228,6 +246,11 @@ impl CanvasWidget {
             Action::Arrange => crate::features::arrange::run(self),
             Action::ExportPng => crate::features::export::run(self),
             Action::ToggleClickThrough => crate::features::click_through::toggle(self),
+            Action::AddNote => crate::features::notes::add(self),
+            Action::EditNote => crate::features::notes::edit(self),
+            Action::ToggleBold => crate::features::notes::toggle_bold(self),
+            Action::ToggleUnderline => crate::features::notes::toggle_underline(self),
+            Action::ShowHelp => crate::features::help::show(self),
             Action::SaveBoard => crate::document::spawn_save(self, false),
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
         }

@@ -5,11 +5,11 @@
 //! colour; huge boards are scaled down uniformly to fit [`MAX_PX`].
 
 use crate::canvas::CanvasWidget;
-use crate::canvas::render::draw_image;
+use crate::canvas::render::draw_item;
 use anyhow::{Context, anyhow};
 use gtk::{gdk, gio, glib, graphene, gsk, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::board::ImageItem;
+use shaddowref_core::board::Item;
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::Color;
 use shaddowref_core::export::{ExportFrame, export_frame};
@@ -39,7 +39,7 @@ pub fn run(canvas: &CanvasWidget) {
 }
 
 /// The selection, or every item if nothing is selected (bottom to top).
-fn export_items(canvas: &CanvasWidget) -> Vec<ImageItem> {
+fn export_items(canvas: &CanvasWidget) -> Vec<Item> {
     let selection = canvas.selection();
     let items = canvas.items();
     if selection.is_empty() {
@@ -57,7 +57,7 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
     let items = export_items(canvas);
     let content = items
         .iter()
-        .map(ImageItem::bounds)
+        .map(Item::bounds)
         .reduce(|a, b| a.union(&b))
         .ok_or_else(|| anyhow!("the board is empty"))?;
     let frame = export_frame(content, MARGIN, MAX_PX);
@@ -96,7 +96,7 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
 
 fn render_texture(
     canvas: &CanvasWidget,
-    items: &[ImageItem],
+    items: &[Item],
     frame: &ExportFrame,
 ) -> anyhow::Result<gdk::Texture> {
     let config = canvas.config();
@@ -112,7 +112,7 @@ fn render_texture(
     let snapshot = gtk::Snapshot::new();
     snapshot.append_color(&rgba(config.canvas.background), &viewport);
     for item in items {
-        draw_image(&snapshot, item, textures.get(&item.asset), &camera, filter);
+        draw_item(&snapshot, item, &textures, &camera, filter);
     }
     let node = snapshot
         .to_node()

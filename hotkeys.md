@@ -39,6 +39,7 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | Keys | Action | Action id |
 |---|---|---|
 | `space a` | Add images via file dialog | `import-images` |
+| `space m` | Add a text note at the pointer | `add-note` |
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
 | `space f` | Frame all images | `frame-all` |
 | `space d` | Delete selected images | `delete-selection` |
@@ -98,6 +99,22 @@ Each adjustment is one undo step and is saved in the board file.
 In crop mode the whole image is shown dimmed around the crop frame: drag a corner or edge handle to resize the
 frame, drag inside it to move it. `Enter` (or clicking outside the image) applies, `Escape` cancels. Only navigation
 (pan/zoom/frame), undo/redo and save work while cropping.
+
+## Notes
+
+| Keys | Action | Action id |
+|---|---|---|
+| `Return`, `KP_Enter` (or double-click) | Edit the selected note (`Escape` or a click outside finishes) | `edit-note` |
+| `ctrl+b` | Toggle bold on the selected notes | `toggle-bold` |
+| `ctrl+u` | Toggle underline on the selected notes | `toggle-underline` |
+
+Resizing a note with its corner handles changes its text box (the text re-wraps); the font size is set in the info bar.
+
+## Help
+
+| Keys | Action | Action id |
+|---|---|---|
+| `question`, `F1` (or the `?` button in the info bar) | Show all hotkeys | `show-help` |
 
 ## Files
 

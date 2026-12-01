@@ -1,10 +1,11 @@
-//! Drawing a single board image with its look (crop, flip, rotation, grayscale).
-//! Shared by the canvas and PNG export.
+//! Drawing board elements. Shared by the canvas and PNG export.
+//! [`draw_item`] dispatches on the element type; add new kinds there.
 
 use gtk::{gdk, graphene, gsk, prelude::*};
 use gtk4 as gtk;
-use shaddowref_core::board::ImageItem;
+use shaddowref_core::board::{AssetId, Item, ItemKind};
 use shaddowref_core::camera::Camera;
+use std::collections::HashMap;
 
 /// Rec. 709 luma as a GSK colour matrix (rows = input channel contributions to r, g, b, a).
 fn grayscale_matrix() -> graphene::Matrix {
@@ -16,18 +17,38 @@ fn grayscale_matrix() -> graphene::Matrix {
     ])
 }
 
-/// Draw `item` (in world space) through `camera`. `texture` = `None` draws a grey stand-in.
+/// Draw any element through `camera`.
+pub fn draw_item(
+    snapshot: &gtk::Snapshot,
+    item: &Item,
+    textures: &HashMap<AssetId, gdk::Texture>,
+    camera: &Camera,
+    filter: gsk::ScalingFilter,
+) {
+    match &item.kind {
+        ItemKind::Image(img) => {
+            draw_image(snapshot, item, textures.get(&img.asset), camera, filter)
+        }
+        ItemKind::Note(_) => crate::features::notes::draw(snapshot, item, camera),
+    }
+}
+
+/// Draw an image item (in world space) through `camera`. `texture` = `None` draws a grey
+/// stand-in. Does nothing for other kinds of items.
 pub fn draw_image(
     snapshot: &gtk::Snapshot,
-    item: &ImageItem,
+    item: &Item,
     texture: Option<&gdk::Texture>,
     camera: &Camera,
     filter: gsk::ScalingFilter,
 ) {
+    let Some(img) = item.as_image() else {
+        return;
+    };
     let zoom = camera.zoom();
     let center = camera.world_to_screen(item.bounds().center());
-    let local = item.local_size() * zoom; // cropped, unrotated size on screen
-    let look = item.look;
+    let local = img.local_size() * zoom; // cropped, unrotated size on screen
+    let look = img.look;
     let (lw, lh) = (local.x as f32, local.y as f32);
 
     snapshot.save();

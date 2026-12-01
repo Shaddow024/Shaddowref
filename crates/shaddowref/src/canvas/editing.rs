@@ -5,7 +5,7 @@ use crate::import::LoadedImage;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk4 as gtk;
-use shaddowref_core::board::{Command, ImageItem, ItemId, row_layout};
+use shaddowref_core::board::{Command, Item, ItemId, row_layout};
 use shaddowref_core::geometry::{Rect, Vec2};
 
 impl CanvasWidget {
@@ -53,11 +53,11 @@ impl CanvasWidget {
     // ---- read access for features (crate::features::*) ----
 
     /// All items, bottom to top (a copy).
-    pub fn items(&self) -> Vec<ImageItem> {
+    pub fn items(&self) -> Vec<Item> {
         self.imp().board.borrow().items().to_vec()
     }
 
-    pub fn item(&self, id: ItemId) -> Option<ImageItem> {
+    pub fn item(&self, id: ItemId) -> Option<Item> {
         self.imp().board.borrow().item(id).cloned()
     }
 
@@ -81,6 +81,7 @@ impl CanvasWidget {
     pub fn set_selection(&self, ids: Vec<ItemId>) {
         self.imp().selection.replace(ids);
         self.queue_draw();
+        self.notify_state_changed();
     }
 
     pub fn is_selected(&self, id: ItemId) -> bool {
@@ -97,6 +98,7 @@ impl CanvasWidget {
         }
         drop(sel);
         self.queue_draw();
+        self.notify_state_changed();
     }
 
     /// Drop selected ids that no longer exist (after delete/undo).
@@ -127,15 +129,15 @@ impl CanvasWidget {
     }
 
     /// Replace every selected item with `f(item)` as one undo step.
-    pub fn update_selected(&self, f: impl Fn(&ImageItem) -> ImageItem) {
-        let items: Vec<ImageItem> = {
+    pub fn update_selected(&self, f: impl Fn(&Item) -> Item) {
+        let items: Vec<Item> = {
             let board = self.imp().board.borrow();
             self.imp()
                 .selection
                 .borrow()
                 .iter()
                 .filter_map(|&id| board.item(id))
-                .map(&f)
+                .filter_map(|old| Some(f(old)).filter(|new| new != old))
                 .collect()
         };
         if !items.is_empty() {
@@ -152,11 +154,14 @@ impl CanvasWidget {
                 .borrow()
                 .iter()
                 .filter_map(|&id| board.item(id))
+                .filter_map(|i| i.as_image())
                 .all(|i| i.look.grayscale)
         };
         self.update_selected(|it| {
             let mut it = it.clone();
-            it.look.grayscale = !all_gray;
+            if let Some(img) = it.as_image_mut() {
+                img.look.grayscale = !all_gray;
+            }
             it
         });
     }
@@ -225,14 +230,12 @@ impl CanvasWidget {
                 .or_insert_with(|| img.bytes.clone());
             let id = board.alloc_id();
             ids.push(id);
-            cmds.push(Command::AddImage(ImageItem {
+            cmds.push(Command::AddItem(Item::image(
                 id,
-                asset: img.asset.clone(),
+                img.asset.clone(),
                 position,
-                size: img.size(),
-                scale: 1.0,
-                look: Default::default(),
-            }));
+                img.size(),
+            )));
         }
         (Command::Batch(cmds), ids)
     }
