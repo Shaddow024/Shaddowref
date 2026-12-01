@@ -55,19 +55,18 @@ fn export_items(canvas: &CanvasWidget) -> Vec<Item> {
 async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
     // Re-read: the board may have changed while the dialog was open.
     let items = export_items(canvas);
-    let content = items
-        .iter()
-        .map(Item::bounds)
-        .reduce(|a, b| a.union(&b))
-        .ok_or_else(|| anyhow!("the board is empty"))?;
-    let frame = export_frame(content, MARGIN, MAX_PX);
-    // The renderer's camera can't zoom out further than MIN_ZOOM; below that the PNG would be cut off.
-    if frame.scale < shaddowref_core::camera::MIN_ZOOM {
-        anyhow::bail!(
-            "the board is too large to export (it would need to be scaled below {}%)",
-            shaddowref_core::camera::MIN_ZOOM * 100.0
-        );
-    }
+    write_png(canvas, &items, path).await.map(|_| ())
+}
+
+/// Render `items` (bottom to top) at native resolution (scaled down to fit [`MAX_PX`] if
+/// needed) and write them as a PNG file. Encoding and writing run off the UI thread.
+/// Returns the frame that was rendered. Used by the export action and the IPC server.
+pub async fn write_png(
+    canvas: &CanvasWidget,
+    items: &[Item],
+    path: PathBuf,
+) -> anyhow::Result<ExportFrame> {
+    let (texture, frame) = render(canvas, items, MAX_PX)?;
     if frame.downscaled() {
         tracing::info!(
             "export: content is too large, scaling down to {:.1}% ({}x{} px)",
@@ -76,9 +75,6 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
             frame.height
         );
     }
-
-    // GPU rendering has to happen on the UI thread; PNG encoding and writing don't.
-    let texture = render_texture(canvas, &items, &frame)?;
     let target = path.clone();
     gio::spawn_blocking(move || std::fs::write(&target, texture.save_to_png_bytes()))
         .await
@@ -91,7 +87,32 @@ async fn export_to(canvas: &CanvasWidget, path: PathBuf) -> anyhow::Result<()> {
         frame.height,
         path.display()
     );
-    Ok(())
+    Ok(frame)
+}
+
+/// Render `items` (bottom to top) cropped to their bounds plus a margin, at 1 px per world
+/// unit or scaled down so that neither side exceeds `max_px`. Must run on the UI thread
+/// (GPU rendering); encode the texture elsewhere (`save_to_png_bytes`).
+pub fn render(
+    canvas: &CanvasWidget,
+    items: &[Item],
+    max_px: f64,
+) -> anyhow::Result<(gdk::Texture, ExportFrame)> {
+    let content = items
+        .iter()
+        .map(Item::bounds)
+        .reduce(|a, b| a.union(&b))
+        .ok_or_else(|| anyhow!("there is nothing to render"))?;
+    let frame = export_frame(content, MARGIN, max_px);
+    // The renderer's camera can't zoom out further than MIN_ZOOM; below that the PNG would be cut off.
+    if frame.scale < shaddowref_core::camera::MIN_ZOOM {
+        anyhow::bail!(
+            "the content is too large to render (it would need to be scaled below {}%)",
+            shaddowref_core::camera::MIN_ZOOM * 100.0
+        );
+    }
+    let texture = render_texture(canvas, items, &frame)?;
+    Ok((texture, frame))
 }
 
 fn render_texture(

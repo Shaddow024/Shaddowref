@@ -3,6 +3,7 @@ mod config;
 mod document;
 mod features;
 mod import;
+mod ipc_server;
 mod recent;
 mod ui_state;
 mod window;
@@ -26,6 +27,12 @@ fn main() -> glib::ExitCode {
     if std::env::args_os().any(|a| a == "--print-default-config") {
         print!("{DEFAULT_CONFIG_TOML}");
         return glib::ExitCode::SUCCESS;
+    }
+
+    // `shaddowref --ipc '{"method":"info"}'`: one request to the running instance's socket.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(i) = args.iter().position(|a| a == "--ipc") {
+        return ipc_cli(args.get(i + 1));
     }
 
     // Toggle click-through in the running instance (works while its window ignores the mouse).
@@ -70,6 +77,7 @@ fn main() -> glib::ExitCode {
         let window = window::present(app);
         if window.created {
             let canvas = window.canvas();
+            ipc_server::start(app, &canvas);
             glib::spawn_future_local(async move {
                 document::offer_recovery(&canvas).await;
             });
@@ -80,6 +88,9 @@ fn main() -> glib::ExitCode {
     app.connect_open(|app, files, _hint| {
         let window = window::present(app);
         let canvas = window.canvas();
+        if window.created {
+            ipc_server::start(app, &canvas);
+        }
         let (boards, images): (Vec<gio::File>, Vec<gio::File>) = files
             .iter()
             .cloned()
@@ -92,6 +103,47 @@ fn main() -> glib::ExitCode {
     });
 
     app.run()
+}
+
+/// `shaddowref --ipc '<request>'`: send one request (JSON without `id`, e.g.
+/// `{"method":"add_note","params":{"text":"hi"}}`) to the running instance and print the
+/// result as pretty JSON. Errors go to stderr with exit code 1. Never starts a window.
+fn ipc_cli(request: Option<&std::ffi::OsString>) -> glib::ExitCode {
+    let fail = |msg: String| {
+        eprintln!("shaddowref: {msg}");
+        glib::ExitCode::FAILURE
+    };
+    let Some(json) = request.and_then(|r| r.to_str()) else {
+        return fail(
+            "usage: shaddowref --ipc '{\"method\":\"info\"}' (a request as JSON, without id)"
+                .into(),
+        );
+    };
+    let request: shaddowref_ipc::Request = match serde_json::from_str(json) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("invalid request: {e}")),
+    };
+    let mut client = match shaddowref_ipc::Client::connect_default() {
+        Ok(c) => c,
+        Err(e) => return fail(e.to_string()),
+    };
+    match client.call(request) {
+        Ok(response) => match serde_json::to_string_pretty(&response) {
+            Ok(s) => {
+                println!("{s}");
+                glib::ExitCode::SUCCESS
+            }
+            Err(e) => fail(format!("could not print the response: {e}")),
+        },
+        Err(shaddowref_ipc::ClientError::Remote(e)) => {
+            let code = serde_json::to_value(e.code)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| format!("{:?}", e.code));
+            fail(format!("{code}: {}", e.message))
+        }
+        Err(e) => fail(e.to_string()),
+    }
 }
 
 /// `shaddowref --click-through`: activate `app.toggle-click-through` in the running

@@ -241,6 +241,8 @@ pub struct ResponseEnvelope {
 
 /// Parse one request line. On failure, returns the error response to send back
 /// (with id 0 if the id couldn't be read).
+// The error is the reply itself; it's built once per bad line, so its size doesn't matter.
+#[allow(clippy::result_large_err)]
 pub fn parse_request(line: &str) -> Result<RequestEnvelope, ResponseEnvelope> {
     let invalid = |id: u64, message: String| ResponseEnvelope {
         id,
