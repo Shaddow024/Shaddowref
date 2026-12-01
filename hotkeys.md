@@ -38,21 +38,27 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 
 | Keys | Action | Action id |
 |---|---|---|
-| `space a` | Add images via file dialog | `import-images` |
-| `space t` | Add a text note at the pointer | `add-note` |
+| `space i` | Add images via file dialog | `import-images` |
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
+| `space y` | Copy the selection to the clipboard (also `ctrl+c`) | `copy` |
+| `space t` | Add a text note at the pointer | `add-note` |
 | `space f` | Add a frame (around the selection, if any) | `add-frame` |
-| `space d` | Delete selected images | `delete-selection` |
+| `space d` | Delete selected elements | `delete-selection` |
+| `space a` | Arrange neatly (selection, a frame's members, or all) | `arrange` |
+| `space h` | Flip horizontal | `flip-horizontal` |
+| `space v` | Flip vertical | `flip-vertical` |
+| `space g` | Toggle the background grid | `toggle-grid` |
+
+Below the separator, the file actions:
+
+| Keys | Action | Action id |
+|---|---|---|
 | `space n` | New (empty) board | `new-board` |
 | `space o` | Open a `.shref` board | `open-board` |
 | `space shift+o` | Open a recent board (arrows/Enter or `1`–`9`, `Escape` closes) | `open-recent` |
 | `space s` | Save board (asks for a file the first time) | `save-board` |
 | `space shift+s` | Save board as… | `save-board-as` |
-| `space x` | Flip selection horizontally | `flip-horizontal` |
-| `space y` | Flip selection vertically | `flip-vertical` |
-| `space l` | Arrange images neatly (selection, or all) | `arrange` |
 | `space e` | Export the board as PNG | `export-png` |
-
 
 ## Selection & editing
 
@@ -113,7 +119,7 @@ They work like frames in Blender's node editor: elements are **members** of a fr
 - Dragging elements onto a frame highlights it; dropping adds them to it, and the frame grows to fit.
 - Dragging members out of their frame keeps them in it (the frame grows) — press **`f` while dragging** to
   toggle: take them out of their frame, or don't add them to the highlighted one.
-- Dragging a frame moves its members along. `space l` with only frames selected arranges each frame's
+- Dragging a frame moves its members along. `space a` with only frames selected arranges each frame's
   members inside it and fits the frame; arranging everything leaves framed elements alone.
 - `space f` with a selection makes those elements the members of the new frame.
 
@@ -149,6 +155,7 @@ autosaved to `~/.local/state/shaddowref/recovery.shref` and offered for restore 
 | Keys | Action | Action id |
 |---|---|---|
 | `ctrl+v` | Paste image(s) from clipboard at the pointer | `paste` |
+| `ctrl+c` | Copy the selection to the clipboard (one image: the original file; otherwise a PNG of the selection) | `copy` |
 
 Drag-and-drop works from file managers and browsers (also Flatpak-sandboxed ones); images land centered on the drop point.
 A grey placeholder shows where images will appear while they load or download.

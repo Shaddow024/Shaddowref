@@ -418,6 +418,8 @@ impl CanvasWidget {
             Action::ArrowTool => crate::features::arrows::start_tool(self),
             Action::SaveBoard => crate::document::spawn_save(self, false),
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
+            Action::Copy => crate::features::copy::run(self),
+            Action::ToggleGrid => crate::features::grid::toggle(self),
         }
     }
 }

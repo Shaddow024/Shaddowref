@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn open_menu_runs_bound_key_and_closes() {
         let mut l = Leader::Open;
-        assert_eq!(press(&mut l, "a"), Outcome::Run(Action::ImportImages));
+        assert_eq!(press(&mut l, "i"), Outcome::Run(Action::ImportImages));
         assert_eq!(l, Leader::Idle);
     }
 
@@ -173,7 +173,7 @@ mod tests {
     fn hold_chord_runs_without_menu() {
         let mut l = Leader::default();
         l.space_pressed();
-        assert_eq!(press(&mut l, "a"), Outcome::Run(Action::ImportImages));
+        assert_eq!(press(&mut l, "i"), Outcome::Run(Action::ImportImages));
         assert!(l.is_held(), "still held after chord");
         // Repeating the chord while held works too.
         assert_eq!(press(&mut l, "f"), Outcome::Run(Action::AddFrame));

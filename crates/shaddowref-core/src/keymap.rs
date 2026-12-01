@@ -132,6 +132,8 @@ pub enum Action {
     AddFrame,
     ArrowTool,
     ToggleItalic,
+    Copy,
+    ToggleGrid,
 }
 
 impl Action {
@@ -176,7 +178,18 @@ impl Action {
         Action::AddFrame,
         Action::ArrowTool,
         Action::ToggleItalic,
+        Action::Copy,
+        Action::ToggleGrid,
     ];
+
+    /// File actions are grouped below a separator in the space menu.
+    pub fn is_file_action(self) -> bool {
+        use Action::*;
+        matches!(
+            self,
+            NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng
+        )
+    }
 
     /// Help-overlay groups, in display order.
     pub const CATEGORIES: &[&str] = &[
@@ -207,8 +220,8 @@ impl Action {
             AddNote | EditNote | ToggleBold | ToggleUnderline | ToggleItalic => "Notes",
             AddFrame | ArrowTool => "Frames & arrows",
             NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng | Paste
-            | ImportImages => "Files & import",
-            ShowHelp => "View",
+            | ImportImages | Copy => "Files & import",
+            ShowHelp | ToggleGrid => "View",
         }
     }
 
@@ -240,8 +253,10 @@ impl Action {
             Action::SaveBoardAs => "Save board as…",
             Action::RotateClockwise => "Rotate clockwise",
             Action::RotateCounterClockwise => "Rotate counter-clockwise",
-            Action::FlipHorizontal => "Flip horizontally",
-            Action::FlipVertical => "Flip vertically",
+            Action::FlipHorizontal => "Flip horizontal",
+            Action::FlipVertical => "Flip vertical",
+            Action::Copy => "Copy to the clipboard",
+            Action::ToggleGrid => "Toggle the background grid",
             Action::ToggleGrayscale => "Toggle grayscale",
             Action::CropImage => "Crop image",
             Action::ResetCrop => "Reset crop",
@@ -314,6 +329,7 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("v", Action::ViewAll),
     ("Home", Action::ViewAll),
     ("ctrl+v", Action::Paste),
+    ("ctrl+c", Action::Copy),
     ("u", Action::Undo),
     ("ctrl+z", Action::Undo),
     ("shift+u", Action::Redo),
@@ -346,19 +362,22 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
 pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
-    ("a", Action::ImportImages),
-    ("t", Action::AddNote),
+    ("i", Action::ImportImages),
     ("p", Action::Paste),
+    ("y", Action::Copy),
+    ("t", Action::AddNote),
     ("f", Action::AddFrame),
     ("d", Action::DeleteSelection),
+    ("a", Action::Arrange),
+    ("h", Action::FlipHorizontal),
+    ("v", Action::FlipVertical),
+    ("g", Action::ToggleGrid),
+    // File actions last: the menu shows them below a separator.
     ("n", Action::NewBoard),
     ("o", Action::OpenBoard),
     ("shift+o", Action::OpenRecent),
     ("s", Action::SaveBoard),
     ("shift+s", Action::SaveBoardAs),
-    ("x", Action::FlipHorizontal),
-    ("y", Action::FlipVertical),
-    ("l", Action::Arrange),
     ("e", Action::ExportPng),
 ];
 
@@ -699,6 +718,8 @@ mod tests {
             "add-frame",
             "arrow-tool",
             "toggle-italic",
+            "copy",
+            "toggle-grid",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -711,7 +732,7 @@ mod tests {
     fn leader_defaults_resolve_in_order() {
         let km = Keymap::default();
         assert_eq!(
-            km.resolve_leader(&KeyCombo::parse("a").unwrap()),
+            km.resolve_leader(&KeyCombo::parse("i").unwrap()),
             Some(Action::ImportImages)
         );
         assert_eq!(km.resolve_leader(&KeyCombo::parse("z").unwrap()), None);
@@ -723,7 +744,8 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "t", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
+                "i", "p", "y", "t", "f", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "shift+s", "e",
             ]
         );
     }
@@ -772,6 +794,38 @@ mod tests {
     }
 
     #[test]
+    fn file_actions_are_listed_last_in_the_space_menu() {
+        use Action::*;
+        let km = Keymap::default();
+        let flags: Vec<bool> = km
+            .leader_entries()
+            .iter()
+            .map(|(_, a)| a.is_file_action())
+            .collect();
+        let first_file = flags
+            .iter()
+            .position(|&f| f)
+            .expect("there are file actions");
+        assert!(
+            flags[first_file..].iter().all(|&f| f),
+            "file actions form one group at the end"
+        );
+        for a in [
+            NewBoard,
+            OpenBoard,
+            OpenRecent,
+            SaveBoard,
+            SaveBoardAs,
+            ExportPng,
+        ] {
+            assert!(a.is_file_action(), "{a:?}");
+        }
+        for a in [ImportImages, Paste, Copy, Arrange, ToggleGrid] {
+            assert!(!a.is_file_action(), "{a:?}");
+        }
+    }
+
+    #[test]
     fn frame_and_arrow_bindings() {
         let km = Keymap::default();
         assert_eq!(
@@ -809,9 +863,15 @@ mod tests {
         assert_eq!(resolve("g"), Some((Action::ToggleGrayscale, Step::Normal)));
         assert_eq!(resolve("c"), Some((Action::CropImage, Step::Normal)));
         assert_eq!(resolve("shift+c"), Some((Action::ResetCrop, Step::Normal)));
-        assert_eq!(leader("x"), Some(Action::FlipHorizontal));
-        assert_eq!(leader("y"), Some(Action::FlipVertical));
-        assert_eq!(leader("l"), Some(Action::Arrange));
+        assert_eq!(leader("h"), Some(Action::FlipHorizontal));
+        assert_eq!(leader("v"), Some(Action::FlipVertical));
+        assert_eq!(leader("a"), Some(Action::Arrange));
+        assert_eq!(leader("i"), Some(Action::ImportImages));
+        assert_eq!(leader("y"), Some(Action::Copy));
+        assert_eq!(leader("g"), Some(Action::ToggleGrid));
+        assert_eq!(leader("x"), None);
+        assert_eq!(leader("l"), None);
+        assert_eq!(resolve("ctrl+c"), Some((Action::Copy, Step::Normal)));
         assert_eq!(leader("e"), Some(Action::ExportPng));
     }
 
@@ -863,11 +923,12 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "t", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
+                "i", "p", "y", "t", "f", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "shift+s", "e",
             ]
         );
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 15);
+        assert_eq!(km.leader_entries().len(), 17);
     }
 
     #[test]

@@ -2,9 +2,11 @@
 
 pub mod arrange;
 pub mod arrows;
+pub mod copy;
 pub mod crop;
 pub mod export;
 pub mod frames;
+pub mod grid;
 pub mod help;
 pub mod info_bar;
 pub mod notes;

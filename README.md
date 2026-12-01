@@ -62,7 +62,7 @@ Shaddowref is single-instance: running it again while it's open adds the given i
 
 | | |
 |---|---|
-| Add images | Drag them in, `Ctrl+V`, or `Space` `a` |
+| Add images | Drag them in, `Ctrl+V`, or `Space` `i` |
 | Pan | Middle-drag, `Space`+drag, two-finger scroll, or `h` `j` `k` `l` |
 | Zoom | Mouse wheel, pinch, or `i` / `o` (`1` = 100%) |
 | See everything | `v` (`Shift+v` fits the selection) |
@@ -72,8 +72,9 @@ Shaddowref is single-instance: running it again while it's open adds the given i
 | Save | `Ctrl+S` |
 | All hotkeys | `?` or `F1` |
 
-Tap `Space` to open a command menu (Helix-style) in the bottom-right corner: add notes (`t`), frames (`f`),
-open (`o`), save (`s`), arrange (`l`), export (`e`) and more. Holding Shift makes keyboard pan/zoom finer,
+Tap `Space` to open a command menu (Helix-style) in the bottom-right corner: add images (`i`), notes (`t`),
+frames (`f`), arrange (`a`), copy (`y`), toggle the grid (`g`), and below a separator the file actions
+(new, open, save, export …). Holding Shift makes keyboard pan/zoom finer,
 and holding Ctrl makes it coarser.
 
 The full list of key bindings and mouse gestures is in **[hotkeys.md](hotkeys.md)**.
