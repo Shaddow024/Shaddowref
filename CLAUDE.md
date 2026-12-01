@@ -2,7 +2,7 @@
 
 A PureRef-style reference-image board: an infinite, chromeless canvas you drop images onto, arrange, and save.
 Rust + GTK4 (gtk4-rs). Built for the **niri** Wayland compositor. Spelled "Shaddowref" (double d) on purpose.
-App-id: `io.github.shaddowref`.
+App-id: `io.github.Shaddow024.Shaddowref`.
 
 ## Scope rules
 
@@ -18,7 +18,8 @@ crates/
   shaddowref-ipc/    socket protocol types + client (JSON-RPC over $XDG_RUNTIME_DIR/shaddowref.sock)
   shaddowref/        the GTK app: canvas widget, import (DnD/clipboard/fetch/decode), persistence I/O, IPC server
   shaddowref-mcp/    rmcp stdio MCP server that bridges to the IPC socket (tokio is fine here)
-data/                .desktop, icon, niri-example.kdl, default config
+data/                .desktop, metainfo, MIME type (.shref), icons/ (app icon goes here), niri-example.kdl
+packaging/arch/      PKGBUILD (shaddowref-git); install.sh at the root installs everything (PREFIX/DESTDIR)
 ```
 
 ### Invariants (don't break these)
@@ -35,7 +36,7 @@ data/                .desktop, icon, niri-example.kdl, default config
 ### Key technical choices
 
 - Rendering: a custom widget subclass. `snapshot()` builds GSK texture nodes with transforms, using trilinear filtering (`append_scaled_texture`). No raw GL.
-- Decoding: the `image` crate (png/jpeg/webp/gif/avif) on worker threads → `gdk::MemoryTexture`. Don't rely on gdk-pixbuf loaders.
+- Decoding: the `image` crate (png/jpeg/webp/gif/bmp/tiff) on worker threads → `gdk::MemoryTexture`. Don't rely on gdk-pixbuf loaders.
 - Downloads: `ureq` (blocking, on a worker thread). No tokio in the GTK app.
 - File format `.shref`: a zip with `board.json` and `images/<blake3>.<ext>`. Originals are stored uncompressed and deduped by hash.
 - Config: `$XDG_CONFIG_HOME/shaddowref/config.toml` (TOML, `#[serde(default)]` on everything). A missing file means defaults. **Never write to the user's config.** An invalid config logs a warning and falls back to defaults. Live-reloads via `gio::FileMonitor`.
@@ -152,4 +153,5 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, export PNG (click-through mode was removed again)
 - [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay
 - [x] Frames and arrows (new `ItemKind` variants)
-- [ ] M8 packaging: .desktop, icon, niri snippet, optional Flatpak
+- [x] M8 packaging: .desktop, metainfo, MIME type, install.sh, PKGBUILD, niri snippet (app icon: user-made, pending)
+- [ ] Flatpak: socket under $XDG_RUNTIME_DIR/app/<id>/, read-only ~/.config/shaddowref, vendored crates

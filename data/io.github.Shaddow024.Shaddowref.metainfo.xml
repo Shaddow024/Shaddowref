@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.Shaddow024.Shaddowref</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Shaddowref</name>
+  <summary>Arrange reference images on an infinite canvas</summary>
+  <description>
+    <p>
+      Shaddowref is a reference board for Wayland: a chromeless, infinite canvas you drop images
+      onto, arrange, annotate and save as a single portable file.
+    </p>
+    <ul>
+      <li>Drag and drop from file managers and browsers, paste, or download from URLs</li>
+      <li>Rotate, flip, crop and grayscale images without touching the originals</li>
+      <li>Text notes, frames that group elements, and arrows</li>
+      <li>Auto-arrange, PNG export, full undo and redo</li>
+      <li>Keyboard-driven, with Vim-style navigation and a command menu</li>
+      <li>Scriptable through a local socket and an MCP server for AI assistants</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.Shaddow024.Shaddowref.desktop</launchable>
+  <url type="homepage">https://github.com/Shaddow024/Shaddowref</url>
+  <url type="bugtracker">https://github.com/Shaddow024/Shaddowref/issues</url>
+  <developer id="io.github.shaddow024">
+    <name>Emil Seehofer</name>
+  </developer>
+  <provides>
+    <binary>shaddowref</binary>
+    <mediatype>application/x-shaddowref</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-01"/>
+  </releases>
+</component>

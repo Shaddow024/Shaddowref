@@ -1,0 +1,48 @@
+# Maintainer: Emil Seehofer
+# Build from a checkout:  cd packaging/arch && makepkg -si
+pkgname=shaddowref-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Reference image board for Wayland: an infinite canvas for images, notes and frames'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Shaddow024/Shaddowref'
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'glib2' 'cairo' 'pango' 'gdk-pixbuf2' 'graphene' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'git')
+provides=('shaddowref')
+conflicts=('shaddowref')
+options=('!lto')
+source=("shaddowref::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd shaddowref
+    local version
+    version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+    printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd shaddowref
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd shaddowref
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p shaddowref -p shaddowref-mcp
+}
+
+check() {
+    cd shaddowref
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --workspace
+}
+
+package() {
+    cd shaddowref
+    DESTDIR="$pkgdir" PREFIX=/usr ./install.sh --no-build
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

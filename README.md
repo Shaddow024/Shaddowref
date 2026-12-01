@@ -4,14 +4,14 @@ A PureRef-style reference board for Wayland: an infinite, chromeless canvas you 
 arrange, annotate and save. Written in Rust + GTK4, built for the [niri](https://github.com/YaLTeR/niri)
 compositor (it runs on other Wayland compositors too).
 
-> Work in progress. Packaging (desktop file, icon, Flatpak) is not done yet, so for now you build it from source.
+> Work in progress. There are no prebuilt packages yet: install from source (see below).
 
 ## Features
 
 - **Infinite canvas**: pan and zoom at the cursor with mouse, touchpad or Vim-style keys.
 - **Import from anywhere**: drag and drop from file managers and browsers (including Flatpak browsers
   like Firefox/Zen), paste with `Ctrl+V`, the file dialog, or the command line. Images from URLs are downloaded.
-  Supports PNG, JPEG, WebP, GIF and AVIF.
+  Supports PNG, JPEG, WebP, GIF, BMP and TIFF.
 - **Editing**: select, rubber-band select, move, scale, change the stacking order, delete, with full undo/redo.
 - **Image adjustments**: rotate in 90° steps, flip, crop, grayscale. None of them change the original image.
 - **Text notes** with font, size, bold, italic and underline.
@@ -23,18 +23,30 @@ compositor (it runs on other Wayland compositors too).
   Unsaved work is autosaved to a recovery file and offered for restore on the next start.
 - **Scripting and AI access** through a local control socket and an MCP server.
 
-## Building
+## Installing
 
-Requirements: Rust (stable) and GTK 4.20 or newer with development files.
+Requirements: Rust (stable) and GTK 4.20 or newer with development files (Arch / CachyOS: `sudo pacman -S rust gtk4`).
+
+**Arch / CachyOS** (a `shaddowref-git` package, so pacman can remove it cleanly):
 
 ```sh
-# Arch / CachyOS
-sudo pacman -S rust gtk4
-
-cargo build --release
-# The app:        target/release/shaddowref
-# The MCP bridge: target/release/shaddowref-mcp
+cd packaging/arch && makepkg -si
 ```
+
+The PKGBUILD builds the latest commit from GitHub, not your local checkout.
+
+**Any distribution**, with the install script:
+
+```sh
+./install.sh                          # build and install into ~/.local (no root needed)
+sudo PREFIX=/usr/local ./install.sh   # or system-wide
+./install.sh --uninstall              # remove it again (use the same PREFIX)
+```
+
+Either way you get the `shaddowref` and `shaddowref-mcp` binaries, a launcher entry, file associations for
+`.shref` boards and images, and the docs in `share/doc/shaddowref/`. For a user install, `~/.local/bin` must be on your `PATH`.
+
+To just build: `cargo build --release` produces `target/release/shaddowref` and `target/release/shaddowref-mcp`.
 
 ## Usage
 
@@ -69,11 +81,11 @@ The full list of key bindings and mouse gestures is in **[hotkeys.md](hotkeys.md
 ## niri setup
 
 Shaddowref has no window-management features of its own (always-on-top, opacity and so on). Use niri window rules
-instead. The app id is `io.github.shaddowref`. An example is in [`data/niri-example.kdl`](data/niri-example.kdl):
+instead. The app id is `io.github.Shaddow024.Shaddowref`. An example is in [`data/niri-example.kdl`](data/niri-example.kdl):
 
 ```kdl
 window-rule {
-    match app-id="^io\\.github\\.shaddowref$"
+    match app-id="^io\\.github\\.Shaddow024\\.Shaddowref$"
     open-floating true
     default-column-width { fixed 1000; }
     default-window-height { fixed 700; }
