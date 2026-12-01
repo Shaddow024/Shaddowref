@@ -119,6 +119,8 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
   `SHADDOWREF_SOCKET=$XDG_RUNTIME_DIR/shaddowref-test.sock` for the test app *and every* `--ipc`/MCP call.
   Without the socket override, IPC commands go to the user's own running instance and edit their board
   (this happened once). A non-unique instance never takes over a socket another process serves.
+  Also set `XDG_STATE_HOME=$PWD/target/e2e/state`: test instances otherwise share the user's recovery file
+  (they show its restore prompt and could autosave over it).
   `cargo test`/`clippy` don't rebuild the app binary, so run `cargo build` before a visual check.
 - Screenshot recipe on niri. Pick the window **by PID**, because the user may have their own instance open:
   ```sh
