@@ -28,6 +28,11 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
+    // Toggle click-through in the running instance (works while its window ignores the mouse).
+    if std::env::args().skip(1).any(|a| a == "--click-through") {
+        return toggle_click_through_remote();
+    }
+
     let mut flags = gio::ApplicationFlags::HANDLES_OPEN;
     // Dev/testing: run a separate process instead of forwarding to a running instance.
     if std::env::var_os("SHADDOWREF_NON_UNIQUE").is_some() {
@@ -38,7 +43,18 @@ fn main() -> glib::ExitCode {
         .flags(flags)
         .build();
 
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
+        let toggle = gio::SimpleAction::new(features::click_through::ACTION_NAME, None);
+        let weak = app.downgrade();
+        toggle.connect_activate(move |_, _| {
+            let canvas = weak.upgrade().and_then(|app| window::existing_canvas(&app));
+            match canvas {
+                Some(canvas) => features::click_through::toggle(&canvas),
+                None => tracing::warn!("click-through: no window to toggle"),
+            }
+        });
+        app.add_action(&toggle);
+
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));
         if let Some(display) = gtk::gdk::Display::default() {
@@ -76,4 +92,30 @@ fn main() -> glib::ExitCode {
     });
 
     app.run()
+}
+
+/// `shaddowref --click-through`: activate `app.toggle-click-through` in the running
+/// instance over D-Bus. Never starts a window.
+fn toggle_click_through_remote() -> glib::ExitCode {
+    let app = gtk::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
+    if let Err(e) = app.register(None::<&gio::Cancellable>) {
+        eprintln!("shaddowref: could not reach the session bus: {e}");
+        return glib::ExitCode::FAILURE;
+    }
+    if !app.is_remote() {
+        eprintln!("shaddowref: Shaddowref isn't running");
+        return glib::ExitCode::FAILURE;
+    }
+    app.activate_action(features::click_through::ACTION_NAME, None);
+    // The call is sent asynchronously; make sure it leaves before we exit.
+    if let Some(conn) = app.dbus_connection()
+        && let Err(e) = conn.flush_sync(None::<&gio::Cancellable>)
+    {
+        eprintln!("shaddowref: could not send the request: {e}");
+        return glib::ExitCode::FAILURE;
+    }
+    glib::ExitCode::SUCCESS
 }

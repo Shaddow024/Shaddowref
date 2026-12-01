@@ -6,3 +6,10 @@ window-rule {
     default-window-height { fixed 700; }
     // opacity 0.95
 }
+
+// Toggle click-through mode in the running Shaddowref (the window ignores the mouse while on,
+// so it can't be focused by clicking). Add to your existing `binds {}` block:
+//
+// binds {
+//     Mod+Shift+T { spawn "shaddowref" "--click-through"; }
+// }
