@@ -320,7 +320,7 @@ mod tests {
         for (_, action) in DEFAULT_BINDINGS {
             assert!(!keys_for(&km, *action).is_empty(), "{action:?}");
         }
-        assert!(keys_for(&km, Action::ImportImages).contains(&"space a".to_owned()));
+        assert!(keys_for(&km, Action::ImportImages).contains(&"space i".to_owned()));
         assert!(keys_for(&km, Action::ShowHelp).contains(&"?".to_owned()));
         assert!(keys_for(&km, Action::Redo).contains(&"ctrl+shift+z".to_owned()));
     }
