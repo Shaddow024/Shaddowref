@@ -117,6 +117,8 @@ pub struct CanvasWidget {
     pub leader: Cell<Leader>,
     /// The space-menu panel (child widget, bottom-right).
     pub menu: RefCell<Option<gtk::Widget>>,
+    /// The in-place note editor (child widget), while a note is being edited.
+    pub note_editor: RefCell<Option<crate::features::notes::Editor>>,
     /// Grey boxes marking where in-flight imports will land (world rects). Transient UI state.
     pub placeholders: RefCell<Vec<(u64, Rect)>>,
     pub next_placeholder: Cell<u64>,
@@ -163,6 +165,9 @@ impl ObjectImpl for CanvasWidget {
         if let Some(menu) = self.menu.take() {
             menu.unparent();
         }
+        if let Some(editor) = self.note_editor.take() {
+            editor.close();
+        }
     }
 }
 
@@ -188,6 +193,7 @@ impl WidgetImpl for CanvasWidget {
             let h = nat_h.min(height);
             menu.size_allocate(&gtk::Allocation::new(width - w, height - h, w, h), -1);
         }
+        crate::features::notes::allocate_editor(&self.obj());
         if self.pending_frame.get() && width > 0 && height > 0 {
             self.obj().frame_all();
         }
@@ -225,9 +231,18 @@ impl WidgetImpl for CanvasWidget {
         let preview = self.preview.get();
         let drag_ids = self.drag_ids.borrow();
         // How an item is shown right now: with the drag preview if the drag targets it.
+        // Notes being resized show their re-fitted height, as they will be committed.
+        let previewed = |p: Preview, item: &Item| -> Item {
+            let it = p.apply_to(item);
+            if matches!(p, Preview::Scale { .. }) {
+                crate::features::notes::fitted(&it)
+            } else {
+                it
+            }
+        };
         let shown = |item: &Item| -> Rect {
             match preview {
-                Some(p) if drag_ids.contains(&item.id) => p.apply_to(item).bounds(),
+                Some(p) if drag_ids.contains(&item.id) => previewed(p, item).bounds(),
                 _ => item.bounds(),
             }
         };
@@ -235,6 +250,8 @@ impl WidgetImpl for CanvasWidget {
             Rect::from_origin_size(camera.world_to_screen(r.min), r.size() * camera.zoom())
         };
 
+        // The note being edited (its editor widget shows the text).
+        let editing = crate::features::notes::editing_item(&obj);
         let board = self.board.borrow();
         // Draw order: normally z-order; while a raising drag is in progress, its items last.
         let on_top = self.preview_on_top.get() && preview.is_some();
@@ -252,14 +269,21 @@ impl WidgetImpl for CanvasWidget {
             if crop.as_ref().is_some_and(|s| s.id == item.id) {
                 continue;
             }
+            if editing.as_ref().is_some_and(|e| e.id == item.id) {
+                continue; // drawn on top below
+            }
             let shown_item = match preview {
-                Some(p) if drag_ids.contains(&item.id) => p.apply_to(item),
+                Some(p) if drag_ids.contains(&item.id) => previewed(p, item),
                 _ => item.clone(),
             };
             if !shown_item.bounds().intersects(&visible) {
                 continue;
             }
             super::render::draw_item(snapshot, &shown_item, &textures, &camera, filter);
+        }
+
+        if let Some(item) = &editing {
+            crate::features::notes::draw_editing(snapshot, item, &camera);
         }
 
         if let Some(session) = &crop {
@@ -323,6 +347,10 @@ impl WidgetImpl for CanvasWidget {
                 &[DROP_BORDER_WIDTH; 4],
                 &[accent(0.8); 4],
             );
+        }
+
+        if let Some(view) = crate::features::notes::editor_view(&obj) {
+            obj.snapshot_child(&view, snapshot);
         }
 
         if click_through {

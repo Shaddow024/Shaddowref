@@ -126,6 +126,18 @@ impl CanvasWidget {
         self.queue_draw();
     }
 
+    /// The in-place note editor (`features::notes`), if a note is being edited.
+    pub(crate) fn note_editor(
+        &self,
+    ) -> &std::cell::RefCell<Option<crate::features::notes::Editor>> {
+        &self.imp().note_editor
+    }
+
+    /// A fresh item id (for items added later through a command).
+    pub fn alloc_item_id(&self) -> shaddowref_core::board::ItemId {
+        self.imp().board.borrow_mut().alloc_id()
+    }
+
     /// Update the space-menu state: shows/hides the panel and the grab cursor.
     pub fn set_leader(&self, leader: Leader) {
         let old = self.imp().leader.replace(leader);
@@ -225,8 +237,15 @@ impl CanvasWidget {
             Action::FrameAll => self.frame_all(),
             Action::Paste => crate::import::paste(self),
             Action::ImportImages => crate::import::open_dialog(self),
-            Action::Undo => self.undo(),
-            Action::Redo => self.redo(),
+            // Undo/redo while editing a note first commits the edit.
+            Action::Undo => {
+                crate::features::notes::finish_editing(self);
+                self.undo()
+            }
+            Action::Redo => {
+                crate::features::notes::finish_editing(self);
+                self.redo()
+            }
             Action::DeleteSelection => self.delete_selection(),
             Action::SelectAll => self.select_all(),
             Action::ClearSelection => self.set_selection(Vec::new()),

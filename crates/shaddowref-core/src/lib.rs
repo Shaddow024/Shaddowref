@@ -12,5 +12,6 @@ pub mod history;
 pub mod keymap;
 pub mod layout;
 pub mod leader;
+pub mod notes;
 pub mod state;
 pub mod summary;

@@ -4,12 +4,14 @@
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
 //! - Left: select / move / scale (corner handles) / rubber band; see `Drag`
 //! - Middle-drag, or Space + left-drag: pan
+//! - Double-click a note: edit it in place (`features::notes`); while editing, the canvas
+//!   ignores keys and a primary click outside the note finishes the edit
 //! - Crop mode (`features::crop`): left drags the crop frame; Enter/Escape apply/cancel
 //! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
-use crate::features::crop;
+use crate::features::{crop, notes};
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
@@ -206,6 +208,16 @@ fn install_drag(canvas: &CanvasWidget) {
         leader.pointer_used();
         c.set_leader(leader);
 
+        // Note editing: clicks on the editor are its own; a primary click elsewhere commits
+        // the edit and then does what it normally does.
+        if g.current_button() == gdk::BUTTON_PRIMARY && !space_held && notes::is_editing(&c) {
+            if notes::editor_contains(&c, Vec2::new(x, y)) {
+                g.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            notes::finish_editing(&c);
+        }
+
         let shift = g
             .current_event_state()
             .contains(gdk::ModifierType::SHIFT_MASK);
@@ -320,7 +332,8 @@ fn install_drag(canvas: &CanvasWidget) {
                     let ids = imp.drag_ids.take();
                     let cmd = commit_drag(&imp.board.borrow(), &preview, &ids, raise);
                     if let Some(cmd) = cmd {
-                        c.apply_command(cmd);
+                        // Resized notes get their height re-fitted to the text, same step.
+                        c.apply_command(notes::refit_command(cmd));
                     }
                 }
             }
@@ -357,7 +370,25 @@ fn install_drag(canvas: &CanvasWidget) {
         c.queue_draw();
     });
 
-    canvas.add_controller(drag);
+    // Double-click on a note edits it. Grouped with the drag so both see the same presses.
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_PRIMARY);
+    let w = canvas.downgrade();
+    click.connect_pressed(move |_, n_press, x, y| {
+        let Some(c) = w.upgrade() else { return };
+        if n_press != 2 || crop::active(&c) || c.imp().leader.get().is_held() {
+            return;
+        }
+        let world = c.screen_to_world(Vec2::new(x, y));
+        let hit = c.imp().board.borrow().hit_test(world);
+        if let Some(id) = hit.filter(|&id| c.item(id).is_some_and(|it| it.as_note().is_some())) {
+            c.set_selection(vec![id]);
+            notes::edit_item(&c, id);
+        }
+    });
+    canvas.add_controller(drag.clone());
+    click.group_with(&drag);
+    canvas.add_controller(click);
 }
 
 fn install_pinch(canvas: &CanvasWidget) {
@@ -386,7 +417,11 @@ fn install_pinch(canvas: &CanvasWidget) {
 /// Modifiers the layout consumed to produce the keysym are dropped, so `+` matches
 /// `plus` both on layouts where it needs Shift and where it doesn't. Uppercase
 /// letters become `shift+<lowercase>`.
-fn key_combo(ctrl: &gtk::EventControllerKey, key: gdk::Key, state: gdk::ModifierType) -> KeyCombo {
+pub(crate) fn key_combo(
+    ctrl: &gtk::EventControllerKey,
+    key: gdk::Key,
+    state: gdk::ModifierType,
+) -> KeyCombo {
     let consumed = ctrl
         .current_event()
         .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
@@ -423,6 +458,11 @@ fn install_keys(canvas: &CanvasWidget) {
         let Some(c) = w.upgrade() else {
             return glib::Propagation::Proceed;
         };
+        // Typing in a note: keys the editor didn't handle must not trigger canvas shortcuts.
+        // (It handles Escape, Ctrl+Enter, Ctrl+B/U itself and lets saving through.)
+        if notes::is_editing(&c) {
+            return glib::Propagation::Proceed;
+        }
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();
         if !leader.is_open() && crop::active(&c) {
@@ -472,6 +512,7 @@ fn install_keys(canvas: &CanvasWidget) {
     keys.connect_key_released(move |_, key, _, _| {
         if key == gdk::Key::space
             && let Some(c) = w.upgrade()
+            && !notes::is_editing(&c)
         {
             let mut leader = c.imp().leader.get();
             leader.space_released();
