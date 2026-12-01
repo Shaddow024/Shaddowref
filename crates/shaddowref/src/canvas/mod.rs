@@ -241,7 +241,7 @@ impl CanvasWidget {
             input::Drag::Rubber { base, .. } => {
                 let mut parts = vec![cancel()];
                 if base.is_empty() {
-                    parts.push(("Shift+drag", "Add".to_owned()));
+                    parts.push(("Shift+drag", "Expand selection".to_owned()));
                 }
                 Some(parts)
             }
