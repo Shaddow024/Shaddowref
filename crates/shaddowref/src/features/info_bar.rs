@@ -20,8 +20,8 @@ struct Parts {
 pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.add_css_class("info-bar");
-    // Nothing in the bar may take keyboard focus from the canvas.
-    bar.set_can_focus(false);
+    // The bar itself never takes focus; its buttons are non-focusable too. (Not
+    // `set_can_focus(false)`: that would also lock out the font-size field.)
     bar.set_focusable(false);
 
     let file = gtk::Label::new(None);
@@ -64,6 +64,8 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     let weak = canvas.downgrade();
     help.connect_clicked(move |_| {
         if let Some(canvas) = weak.upgrade() {
+            // Commit a note being edited first, so the keyboard isn't left stranded.
+            crate::features::notes::finish_editing(&canvas);
             canvas.grab_focus();
             crate::features::help::show(&canvas);
         }
@@ -140,7 +142,11 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
     parts
         .note_controls
         .set_visible(matches!(summary, SelectionSummary::Notes { .. }));
-    crate::features::note_controls::sync(&parts.note_controls, &summary);
+    // While a note is edited, the controls show its uncommitted style.
+    crate::features::note_controls::sync(
+        &parts.note_controls,
+        &crate::features::note_controls::summary(canvas),
+    );
 
     match summary {
         SelectionSummary::Empty => {

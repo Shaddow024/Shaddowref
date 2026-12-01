@@ -513,11 +513,15 @@ fn install_keys(canvas: &CanvasWidget) {
     keys.connect_key_released(move |_, key, _, _| {
         if key == gdk::Key::space
             && let Some(c) = w.upgrade()
-            && !notes::is_editing(&c)
         {
-            let mut leader = c.imp().leader.get();
-            leader.space_released();
-            c.set_leader(leader);
+            if notes::is_editing(&c) {
+                // Typing a space in a note must never open the space menu.
+                c.set_leader(shaddowref_core::leader::Leader::Idle);
+            } else {
+                let mut leader = c.imp().leader.get();
+                leader.space_released();
+                c.set_leader(leader);
+            }
         }
     });
     canvas.add_controller(keys);

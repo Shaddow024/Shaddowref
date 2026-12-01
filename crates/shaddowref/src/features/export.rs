@@ -23,7 +23,7 @@ const MAX_PX: f64 = 16384.0;
 pub fn run(canvas: &CanvasWidget) {
     if export_items(canvas).is_empty() {
         tracing::info!("export: the board is empty, nothing to export");
-        show_message(canvas, "Nothing to export", "The board has no images.");
+        show_message(canvas, "Nothing to export", "The board is empty.");
         return;
     }
     let canvas = canvas.clone();

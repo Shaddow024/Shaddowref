@@ -221,6 +221,19 @@ pub fn editing_item(canvas: &CanvasWidget) -> Option<Item> {
     })
 }
 
+/// Give the keyboard back to where the user was typing: the note editor if one is open,
+/// otherwise the canvas. Use this after clicking info-bar controls.
+pub fn return_focus(canvas: &CanvasWidget) {
+    match editor_view(canvas) {
+        Some(view) => {
+            view.grab_focus();
+        }
+        None => {
+            canvas.grab_focus();
+        }
+    }
+}
+
 /// The editor widget, for the canvas to snapshot.
 pub fn editor_view(canvas: &CanvasWidget) -> Option<gtk::TextView> {
     canvas
@@ -397,6 +410,9 @@ fn install_editor_keys(canvas: &CanvasWidget, view: &gtk::TextView) {
 
 fn start_editing(canvas: &CanvasWidget, id: ItemId, is_new: bool, position: Vec2, data: NoteData) {
     finish_editing(canvas);
+    // Started from a Space chord (Space+m): the Space release goes to the editor, so leave
+    // the leader idle now instead of stuck in "held".
+    canvas.set_leader(shaddowref_core::leader::Leader::Idle);
     let data = fitted_note(&data);
     let view = gtk::TextView::new();
     view.add_css_class(EDITOR_CLASS);
@@ -549,6 +565,7 @@ fn update_notes(canvas: &CanvasWidget, f: impl Fn(&mut NoteData)) {
         style_view(&view, &data);
         canvas.queue_allocate();
         canvas.queue_draw();
+        canvas.notify_state_changed(); // the info bar shows the edited note's style
         return;
     }
     canvas.update_selected(|it| {
@@ -600,7 +617,6 @@ pub fn set_underline(canvas: &CanvasWidget, on: bool) {
 }
 
 /// Set the font size (world units, clamped) of the selected notes (or the note being edited).
-#[allow(dead_code)] // public API for the info bar
 pub fn set_font_size(canvas: &CanvasWidget, size: f64) {
     let size = rules::clamp_font_size(size);
     update_notes(canvas, |d| d.font_size = size);
@@ -608,7 +624,7 @@ pub fn set_font_size(canvas: &CanvasWidget, size: f64) {
 
 /// Move the font size of each selected note (or the note being edited) `delta_steps` steps
 /// along `shaddowref_core::notes::FONT_SIZE_STEPS`.
-#[allow(dead_code)] // public API for the info bar
+#[allow(dead_code)] // kept for font-size hotkeys
 pub fn step_font_size(canvas: &CanvasWidget, delta_steps: i32) {
     update_notes(canvas, |d| {
         d.font_size = rules::step_font_size(d.font_size, delta_steps);

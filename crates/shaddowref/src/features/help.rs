@@ -32,7 +32,11 @@ const MOUSE: &[(&str, &str)] = &[
     ("Drag element", "Move selection (brings it to front)"),
     ("Shift + drag element", "Move without changing stacking"),
     ("Drag empty canvas", "Rubber-band select (Shift adds)"),
-    ("Drag corner handle", "Scale around the opposite corner"),
+    (
+        "Drag corner handle",
+        "Scale (images) / resize text box (notes)",
+    ),
+    ("Double-click note", "Edit its text"),
     ("Wheel", "Zoom at cursor"),
     ("Middle-drag", "Pan"),
     ("Space + drag", "Pan"),
@@ -42,6 +46,8 @@ const MOUSE: &[(&str, &str)] = &[
 
 /// Show the help overlay, or close it if it is already open.
 pub fn show(canvas: &CanvasWidget) {
+    // A note being edited would lose the keyboard to the overlay: commit it first.
+    crate::features::notes::finish_editing(canvas);
     if let Some(open) = OPEN.with(|o| o.borrow().upgrade()) {
         open.popdown();
         return;

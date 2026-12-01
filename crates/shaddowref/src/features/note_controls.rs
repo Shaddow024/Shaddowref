@@ -1,8 +1,10 @@
 //! Note controls in the info bar: font size (spin button with − / +), bold and underline toggles.
 //! Shown in the info bar's `note-controls` slot while the selection is notes.
 //!
-//! Syncing from the selection sets widget values, which fires their change handlers; the
-//! handlers therefore compare with the current selection and do nothing if it already matches.
+//! Syncing from the selection sets widget values, which fires their change handlers. A
+//! thread-local `SYNCING` flag makes the handlers ignore those programmatic changes, so only
+//! real user input ever changes the board. While a note is being edited, the controls show
+//! and change that note (its uncommitted state).
 
 use crate::canvas::CanvasWidget;
 use crate::features::notes;
@@ -15,22 +17,32 @@ const SPIN: &str = "note-font-size";
 const BOLD: &str = "note-bold";
 const UNDERLINE: &str = "note-underline";
 
-fn note_summary(canvas: &CanvasWidget) -> Option<(Option<f64>, Tri, Tri)> {
-    let items: Vec<_> = canvas
+thread_local! {
+    /// True while `sync` writes widget values (their handlers must not apply anything).
+    static SYNCING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn syncing() -> bool {
+    SYNCING.with(|s| s.get())
+}
+
+/// The notes the controls describe: the one being edited, else the selected elements.
+fn shown_items(canvas: &CanvasWidget) -> Vec<shaddowref_core::board::Item> {
+    if let Some(it) = notes::editing_item(canvas) {
+        return vec![it];
+    }
+    canvas
         .selection()
         .into_iter()
         .filter_map(|id| canvas.item(id))
-        .collect();
+        .collect()
+}
+
+/// Summary of what the controls describe (the edited note, or the selection).
+pub fn summary(canvas: &CanvasWidget) -> SelectionSummary {
+    let items = shown_items(canvas);
     let refs: Vec<_> = items.iter().collect();
-    match summarize(&refs) {
-        SelectionSummary::Notes {
-            font_size,
-            bold,
-            underline,
-            ..
-        } => Some((font_size, bold, underline)),
-        _ => None,
-    }
+    summarize(&refs)
 }
 
 fn toggle(name: &str, markup: &str, tooltip: &str) -> gtk::ToggleButton {
@@ -62,41 +74,53 @@ pub fn populate(canvas: &CanvasWidget, slot: &gtk::Box) {
 
     let w = canvas.downgrade();
     spin.connect_value_changed(move |spin| {
+        if syncing() {
+            return;
+        }
         let Some(c) = w.upgrade() else { return };
         let value = spin.value();
-        if note_summary(&c).is_some_and(|(size, ..)| size == Some(value)) {
-            return; // sync from the selection, or nothing to do
+        // Nothing to do if every shown note already has this size.
+        if matches!(summary(&c), SelectionSummary::Notes { font_size: Some(s), .. } if s == value) {
+            return;
         }
         notes::set_font_size(&c, value);
     });
-    // Enter in the spin button applies and hands the keyboard back to the canvas.
+    // Enter or Escape in the font-size field hands the keyboard back.
     let w = canvas.downgrade();
     spin.connect_activate(move |_| {
         if let Some(c) = w.upgrade() {
-            c.grab_focus();
+            notes::return_focus(&c);
         }
     });
+    let keys = gtk::EventControllerKey::new();
+    let w = canvas.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape
+            && let Some(c) = w.upgrade()
+        {
+            notes::return_focus(&c);
+            return gtk::glib::Propagation::Stop;
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    spin.add_controller(keys);
     let w = canvas.downgrade();
     bold.connect_toggled(move |t| {
-        let Some(c) = w.upgrade() else { return };
-        let want = t.is_active();
-        let already =
-            note_summary(&c).is_some_and(|(_, b, _)| b == if want { Tri::Yes } else { Tri::No });
-        if !already {
-            notes::set_bold(&c, want);
-            c.grab_focus();
+        if syncing() {
+            return;
         }
+        let Some(c) = w.upgrade() else { return };
+        notes::set_bold(&c, t.is_active());
+        notes::return_focus(&c);
     });
     let w = canvas.downgrade();
     underline.connect_toggled(move |t| {
-        let Some(c) = w.upgrade() else { return };
-        let want = t.is_active();
-        let already =
-            note_summary(&c).is_some_and(|(_, _, u)| u == if want { Tri::Yes } else { Tri::No });
-        if !already {
-            notes::set_underline(&c, want);
-            c.grab_focus();
+        if syncing() {
+            return;
         }
+        let Some(c) = w.upgrade() else { return };
+        notes::set_underline(&c, t.is_active());
+        notes::return_focus(&c);
     });
 
     // The spin button brings its own − / + buttons.
@@ -118,6 +142,12 @@ fn find<T: IsA<gtk::Widget>>(slot: &gtk::Box, name: &str) -> Option<T> {
 
 /// Show the selection's note properties in the controls.
 pub fn sync(slot: &gtk::Box, summary: &SelectionSummary) {
+    SYNCING.with(|f| f.set(true));
+    sync_widgets(slot, summary);
+    SYNCING.with(|f| f.set(false));
+}
+
+fn sync_widgets(slot: &gtk::Box, summary: &SelectionSummary) {
     let SelectionSummary::Notes {
         font_size,
         bold,

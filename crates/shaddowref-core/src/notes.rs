@@ -65,7 +65,9 @@ pub fn new_note_geometry(zoom: f64) -> (f64, f64) {
     } else {
         1.0
     };
-    let font = clamp_font_size(NoteData::DEFAULT_FONT_SIZE / zoom);
+    // Whole numbers: the info bar shows integer sizes, and a fractional size would be
+    // silently rounded (and recorded) by the first +/- click.
+    let font = clamp_font_size((NoteData::DEFAULT_FONT_SIZE / zoom).round());
     let width = (NEW_NOTE_SCREEN_WIDTH / zoom).max(min_width(font));
     (width, font)
 }
@@ -109,6 +111,14 @@ pub fn toggle_target(states: impl IntoIterator<Item = bool>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn new_note_font_size_is_a_whole_number() {
+        for zoom in [0.3, 0.77, 1.0, 1.37, 2.5] {
+            let (_, font) = new_note_geometry(zoom);
+            assert_eq!(font, font.round(), "zoom {zoom}");
+        }
+    }
+
     use super::*;
     use crate::geometry::Vec2;
 
