@@ -10,6 +10,10 @@ background = "#1e1e1e"
 zoom_speed = 1.15
 # Smooth (trilinear) filtering when images are scaled. false = nearest neighbour (pixel art).
 smooth_scaling = true
+# Background grid: "dots", "lines" or "none" (space g toggles it while running)
+grid_style = "dots"
+# World units between grid points (4 to 1000); Ctrl while moving snaps to this grid
+grid_size = 50.0
 
 [import]
 download_timeout_secs = 15

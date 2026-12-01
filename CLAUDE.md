@@ -54,7 +54,9 @@ packaging/arch/      PKGBUILD (shaddowref-git); install.sh at the root installs 
   drops with `Membership` Keep/Join/Leave, `arrange_in_frame`, migration by containment for older boards).
   Text styles (font, size, bold, italic, underline) are shared by notes and frame titles: see `board::TextStyle`,
   `Item::text_style()`/`with_text_style()`, `features/text_style.rs`, and the info-bar `text_controls.rs`.
-  The info-bar hint during drags/tools comes from `CanvasWidget::hint()`.
+  The info-bar hint during drags/tools comes from `CanvasWidget::hint()` (shown at the right of the bar).
+  Background grid: `features/grid.rs` (one `push_repeat` cell; `space g` runtime toggle), pure math (adaptive step,
+  Ctrl-move snapping) in `shaddowref_core::grid`; config `[canvas] grid_style`/`grid_size`. Not drawn in PNG export.
   Notes live in `features/notes.rs` (Pango rendering, in-place `TextView` editor; height re-fitted to the text), with pure rules in
   `shaddowref_core::notes`. The info bar (`features/info_bar.rs`, `text_controls.rs`) refreshes on `CanvasWidget::connect_state_changed`.
   The help overlay (`features/help.rs`) is generated from the keymap.

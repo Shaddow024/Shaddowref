@@ -48,7 +48,11 @@ impl CanvasWidget {
     }
 
     pub fn set_config(&self, config: Config) {
-        self.imp().config.replace(config);
+        let old = self.imp().config.replace(config);
+        // A newly configured grid style shows as configured, whatever `space g` did before.
+        if old.canvas.grid_style != self.imp().config.borrow().canvas.grid_style {
+            self.imp().grid_toggled.set(false);
+        }
         self.queue_draw();
     }
 
@@ -239,7 +243,8 @@ impl CanvasWidget {
                         parts.push(text);
                     }
                 }
-                (!parts.is_empty()).then(|| parts.join(" · "))
+                parts.push("Ctrl: snap to grid".to_owned());
+                Some(parts.join(" · "))
             }
             input::Drag::Rubber { .. } => Some("Shift: add to the selection".to_owned()),
             input::Drag::Scale { .. } => Some("Scaling around the opposite corner".to_owned()),

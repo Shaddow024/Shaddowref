@@ -9,6 +9,7 @@ pub mod export;
 pub mod format;
 pub mod frames;
 pub mod geometry;
+pub mod grid;
 pub mod history;
 pub mod keymap;
 pub mod layout;

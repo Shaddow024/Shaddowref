@@ -58,12 +58,29 @@ impl From<Color> for String {
     }
 }
 
+/// How the background grid is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GridStyle {
+    #[default]
+    Dots,
+    Lines,
+    None,
+}
+
+/// Allowed `canvas.grid_size` range (world units).
+pub const GRID_SIZE_RANGE: std::ops::RangeInclusive<f64> = 4.0..=1000.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CanvasConfig {
     pub background: Color,
     pub zoom_speed: f64,
     pub smooth_scaling: bool,
+    /// Background grid: dots, lines or none.
+    pub grid_style: GridStyle,
+    /// World units between grid points (also the Ctrl-snap step when moving).
+    pub grid_size: f64,
     /// Removed setting (click-through mode); accepted and ignored so older configs load.
     #[serde(rename = "click_through_opacity", skip_serializing)]
     pub removed_click_through_opacity: Option<f64>,
@@ -75,6 +92,8 @@ impl Default for CanvasConfig {
             background: Color::rgb(0x1e, 0x1e, 0x1e),
             zoom_speed: 1.15,
             smooth_scaling: true,
+            grid_style: GridStyle::Dots,
+            grid_size: 50.0,
             removed_click_through_opacity: None,
         }
     }
@@ -208,6 +227,14 @@ impl Config {
                 "canvas.zoom_speed must be > 1.0 and <= 4.0, got {z}"
             )));
         }
+        let g = self.canvas.grid_size;
+        if !GRID_SIZE_RANGE.contains(&g) {
+            return Err(ConfigError::Invalid(format!(
+                "canvas.grid_size must be between {} and {}, got {g}",
+                GRID_SIZE_RANGE.start(),
+                GRID_SIZE_RANGE.end()
+            )));
+        }
         Ok(())
     }
 }
@@ -285,6 +312,32 @@ mod tests {
                 "zoom_speed = {v} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn grid_settings_parse() {
+        let c = Config::from_toml_str("[canvas]\ngrid_style = \"lines\"\ngrid_size = 32\n");
+        let c = c.unwrap();
+        assert_eq!(c.canvas.grid_style, GridStyle::Lines);
+        assert_eq!(c.canvas.grid_size, 32.0);
+        let c = Config::from_toml_str("[canvas]\ngrid_style = \"none\"\n").unwrap();
+        assert_eq!(c.canvas.grid_style, GridStyle::None);
+        assert_eq!(Config::default().canvas.grid_style, GridStyle::Dots);
+        assert_eq!(Config::default().canvas.grid_size, 50.0);
+    }
+
+    #[test]
+    fn bad_grid_settings_are_errors() {
+        assert!(Config::from_toml_str("[canvas]\ngrid_style = \"hex\"\n").is_err());
+        for v in ["0", "3.9", "1000.5", "-50", "nan", "inf"] {
+            let s = format!("[canvas]\ngrid_size = {v}\n");
+            assert!(
+                matches!(Config::from_toml_str(&s), Err(ConfigError::Invalid(_))),
+                "grid_size = {v} should be rejected"
+            );
+        }
+        assert!(Config::from_toml_str("[canvas]\ngrid_size = 4\n").is_ok());
+        assert!(Config::from_toml_str("[canvas]\ngrid_size = 1000\n").is_ok());
     }
 
     #[test]

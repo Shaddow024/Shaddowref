@@ -65,6 +65,12 @@ pub struct CanvasWidget {
     pub drop_frame: Cell<Option<ItemId>>,
     /// Move drag: F was pressed (odd number of times) — flips joining/leaving frames.
     pub frame_toggle: Cell<bool>,
+    /// Move drag: top-left of the dragged items' bounds at the start (for Ctrl-snapping).
+    pub move_origin: Cell<Option<Vec2>>,
+    /// Move drag: the last pointer offset (screen pixels) from the drag start.
+    pub move_offset: Cell<Vec2>,
+    /// `space g` flipped the grid's visibility (runtime only; see `features::grid`).
+    pub grid_toggled: Cell<bool>,
     /// Rubber-band rectangle in world coordinates while selecting.
     pub rubber: Cell<Option<Rect>>,
     /// Interactive crop mode (`features::crop`). Read it through `CanvasWidget::crop_session`,
@@ -212,6 +218,13 @@ impl WidgetImpl for CanvasWidget {
             gsk::ScalingFilter::Nearest
         };
         let camera = self.camera.borrow();
+        crate::features::grid::draw(
+            snapshot,
+            &config.canvas,
+            self.grid_toggled.get(),
+            &camera,
+            viewport,
+        );
         let visible = camera.visible_world_rect(viewport);
         let textures = self.textures.borrow();
 
