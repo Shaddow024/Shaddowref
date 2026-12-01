@@ -34,6 +34,8 @@ pub struct LoadedImage {
     /// Original file bytes (saved into `.shref` boards unchanged).
     pub bytes: AssetBytes,
     pub decoded: decode::DecodedImage,
+    /// The file name it came from (`ImageData::name`), if known: see [`payload::target_name`].
+    pub name: Option<String>,
 }
 
 impl LoadedImage {
@@ -72,12 +74,17 @@ pub fn texture(d: &decode::DecodedImage) -> gdk::Texture {
     .upcast()
 }
 
-fn decode_bytes(bytes: Vec<u8>, cfg: &ImportConfig) -> anyhow::Result<LoadedImage> {
+fn decode_bytes(
+    bytes: Vec<u8>,
+    name: Option<String>,
+    cfg: &ImportConfig,
+) -> anyhow::Result<LoadedImage> {
     let decoded = decode::decode(&bytes, cfg.max_image_dimension)?;
     Ok(LoadedImage {
         asset: AssetId::from_bytes(&bytes),
         bytes: bytes.into(),
         decoded,
+        name,
     })
 }
 
@@ -95,7 +102,7 @@ fn load_target(target: &Target, cfg: &ImportConfig) -> anyhow::Result<LoadedImag
             .to_vec(),
         Target::Data(bytes) => bytes.clone(),
     };
-    decode_bytes(bytes, cfg)
+    decode_bytes(bytes, payload::target_name(target), cfg)
 }
 
 fn describe(target: &Target) -> String {
@@ -264,7 +271,8 @@ pub async fn resolve(p: Payloads, cfg: &ImportConfig) -> Vec<LoadedImage> {
 
     if let Some((mime, bytes)) = p.image {
         let cfg2 = cfg.clone();
-        match gio::spawn_blocking(move || decode_bytes(bytes, &cfg2)).await {
+        // Raw image data carries no file name.
+        match gio::spawn_blocking(move || decode_bytes(bytes, None, &cfg2)).await {
             Ok(Ok(img)) => {
                 tracing::info!("imported raw {mime} data");
                 return vec![img];
@@ -335,7 +343,7 @@ impl std::fmt::Display for SourceError {
 
 fn load_source_blocking(source: Source, cfg: &ImportConfig) -> Result<LoadedImage, SourceError> {
     use base64::Engine as _;
-    let bytes = match source {
+    let (bytes, name) = match source {
         Source::Path(path) => {
             if !path.is_absolute() {
                 return Err(SourceError::Invalid(format!(
@@ -344,7 +352,7 @@ fn load_source_blocking(source: Source, cfg: &ImportConfig) -> Result<LoadedImag
                 )));
             }
             match std::fs::read(&path) {
-                Ok(b) => b,
+                Ok(b) => (b, payload::path_name(&path)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     return Err(SourceError::NotFound(format!(
                         "no such file: {}",
@@ -368,12 +376,13 @@ fn load_source_blocking(source: Source, cfg: &ImportConfig) -> Result<LoadedImag
         }
         Source::Base64(data) => {
             let compact: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-            base64::engine::general_purpose::STANDARD
+            let bytes = base64::engine::general_purpose::STANDARD
                 .decode(compact)
-                .map_err(|e| SourceError::Invalid(format!("invalid base64: {e}")))?
+                .map_err(|e| SourceError::Invalid(format!("invalid base64: {e}")))?;
+            (bytes, None)
         }
     };
-    decode_bytes(bytes, cfg).map_err(SourceError::Failed)
+    decode_bytes(bytes, name, cfg).map_err(SourceError::Failed)
 }
 
 /// Load and decode one image on a worker thread (never blocks the UI thread).
@@ -501,16 +510,23 @@ mod tests {
         let img = load(Source::Base64(spaced)).unwrap();
         assert_eq!((img.decoded.width, img.decoded.height), (3, 2));
         assert_eq!(img.asset, AssetId::from_bytes(&png()));
+        assert_eq!(img.name, None);
     }
 
     #[test]
     fn loads_data_urls_and_files() {
         let data = b64(&png());
-        assert!(load(Source::Url(format!("data:image/png;base64,{data}"))).is_ok());
+        let from_data = load(Source::Url(format!("data:image/png;base64,{data}"))).unwrap();
+        assert_eq!(from_data.name, None);
 
-        let path = std::env::temp_dir().join(format!("shref-import-{}.png", std::process::id()));
+        let file_name = format!("shref-import-{}.png", std::process::id());
+        let path = std::env::temp_dir().join(&file_name);
         std::fs::write(&path, png()).unwrap();
-        assert!(load(Source::Path(path.clone())).is_ok());
+        let from_path = load(Source::Path(path.clone())).unwrap();
+        assert_eq!(from_path.name.as_deref(), Some(file_name.as_str()));
+        let uri = gio::File::for_path(&path).uri().to_string();
+        let from_uri = load(Source::Url(uri)).unwrap();
+        assert_eq!(from_uri.name.as_deref(), Some(file_name.as_str()));
         let _ = std::fs::remove_file(&path);
         assert!(matches!(
             load(Source::Path(path)),

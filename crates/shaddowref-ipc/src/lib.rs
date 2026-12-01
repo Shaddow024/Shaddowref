@@ -89,6 +89,10 @@ pub enum Request {
         source: ImageSource,
         #[serde(default)]
         at: Option<Vec2>,
+        /// The image's file name (`ImageData::name`, a single path component). Default: the
+        /// file name of `path`/`url`; none for base64.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// Add a text note with its top-left at `at`; returns `Added`.
     AddNote {

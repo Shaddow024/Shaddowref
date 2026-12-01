@@ -45,6 +45,10 @@
   color: #ffffff;
 }
 
+.info-bar .image-name {
+  color: #ffffff;
+}
+
 .info-bar .dim {
   color: rgba(216, 216, 216, 0.45);
 }

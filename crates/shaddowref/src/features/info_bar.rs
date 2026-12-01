@@ -157,8 +157,25 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
             grayscale,
             cropped,
             rotation,
+            name,
+            added,
         } => {
             parts.selection.set_text(&plural(count, "Image", "images"));
+            // One image: the file name it came from and when it was added.
+            if let Some(name) = name {
+                let label = gtk::Label::new(Some(&name));
+                label.add_css_class("image-name");
+                label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                label.set_max_width_chars(32);
+                label.set_tooltip_text(Some(&name));
+                parts.chips.append(&label);
+            }
+            if let Some(date) = added.and_then(format_added) {
+                let label = gtk::Label::new(Some(&date));
+                label.add_css_class("dim");
+                label.set_tooltip_text(Some("Added to the board"));
+                parts.chips.append(&label);
+            }
             for (tri, label) in [
                 (flip_h, "Flipped H"),
                 (flip_v, "Flipped V"),
@@ -190,6 +207,12 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         }
     }
     parts.chips.set_visible(parts.chips.first_child().is_some());
+}
+
+/// When an image was added, in local time: `2026-12-01 18:05`.
+fn format_added(unix: i64) -> Option<String> {
+    let t = gtk::glib::DateTime::from_unix_local(unix).ok()?;
+    Some(t.format("%Y-%m-%d %H:%M").ok()?.to_string())
 }
 
 /// "Image" for one, "3 images" for several.

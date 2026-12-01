@@ -153,6 +153,7 @@ With `[ipc] enabled = true`, the running app accepts JSON requests on its socket
 shaddowref --ipc '{"method":"info"}'
 shaddowref --ipc '{"method":"add_note","params":{"text":"hello"}}'
 shaddowref --ipc '{"method":"list_items"}'
+shaddowref --ipc '{"method":"add_image","params":{"source":{"path":"/home/me/forest.jpg"},"name":"Forest.jpg"}}'
 ```
 
 Available methods: `ping`, `info`, `list_items`, `get_items`, `add_image`, `add_note`, `add_frame`, `add_arrow`,

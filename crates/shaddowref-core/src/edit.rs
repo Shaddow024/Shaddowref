@@ -196,6 +196,28 @@ mod tests {
     }
 
     #[test]
+    fn edits_keep_the_image_name_and_added_time() {
+        let mut it = item(0, (10.0, 20.0), 1.0);
+        let img = it.as_image_mut().unwrap();
+        img.name = Some("forest.jpg".into());
+        img.added = Some(1_764_590_400);
+        let crop = Rect::from_origin_size(Vec2::new(0.1, 0.1), Vec2::new(0.5, 0.5));
+        let edited = [
+            rotated(&it, true),
+            flipped(&it, true),
+            crate::crop::with_crop(&it, &crop),
+            crate::crop::uncropped(&crate::crop::with_crop(&it, &crop)),
+            it.resized_about(Vec2::ZERO, 2.0),
+            Preview::Move(Vec2::new(5.0, 5.0)).apply_to(&it),
+        ];
+        for e in &edited {
+            assert_eq!(e.im().name.as_deref(), Some("forest.jpg"));
+            assert_eq!(e.im().added, Some(1_764_590_400));
+            assert!(it.can_be_replaced_by(e));
+        }
+    }
+
+    #[test]
     fn rotate_keeps_center_and_cycles() {
         let it = item(0, (10.0, 20.0), 1.0); // 100 x 50
         let center = it.bounds().center();

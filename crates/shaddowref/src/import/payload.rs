@@ -38,6 +38,21 @@ pub enum Target {
     Data(Vec<u8>),
 }
 
+/// The file name an image loaded from `target` had (`ImageData::name`): the last path
+/// segment of an `http(s)://` or `file://` URL (percent-decoded; Flatpak portal paths keep
+/// the original name there too). `data:` URIs have none.
+pub fn target_name(target: &Target) -> Option<String> {
+    match target {
+        Target::Http(url) | Target::FileUri(url) => shaddowref_core::image_name::from_url(url),
+        Target::Data(_) => None,
+    }
+}
+
+/// The file name of a local path (its last component), if it has a usable one.
+pub fn path_name(path: &std::path::Path) -> Option<String> {
+    shaddowref_core::image_name::from_path_component(&path.file_name()?.to_string_lossy())
+}
+
 /// The preferred raw image format among `offered`, if any.
 pub fn pick_image_mime(offered: &[&str]) -> Option<&'static str> {
     IMAGE_MIMES
@@ -223,6 +238,38 @@ mod tests {
 
     fn utf16le(s: &str) -> Vec<u8> {
         s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn names_from_targets_and_paths() {
+        let name = |t: Target| target_name(&t);
+        assert_eq!(
+            name(Target::Http(
+                "https://x.org/a/forest%20at%20dusk.jpg?w=200#f".into()
+            )),
+            Some("forest at dusk.jpg".into())
+        );
+        assert_eq!(
+            name(Target::FileUri("file:///home/u/Pictures/ship.png".into())),
+            Some("ship.png".into())
+        );
+        // A Flatpak document-portal path keeps the original name last.
+        assert_eq!(
+            name(Target::FileUri(
+                "file:///run/user/1000/doc/1a2b3c4d/Concept%20Art.webp".into()
+            )),
+            Some("Concept Art.webp".into())
+        );
+        assert_eq!(name(Target::Http("https://x.org/".into())), None);
+        assert_eq!(name(Target::Data(vec![1, 2, 3])), None);
+
+        use std::path::Path;
+        assert_eq!(
+            path_name(Path::new("/a/b/forest.jpg")),
+            Some("forest.jpg".into())
+        );
+        assert_eq!(path_name(Path::new("/")), None);
+        assert_eq!(path_name(Path::new("/a/..")), None);
     }
 
     #[test]

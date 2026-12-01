@@ -85,6 +85,10 @@ pub enum SelectionSummary {
         cropped: Tri,
         /// Clockwise rotation in degrees, if all images share it.
         rotation: Option<u16>,
+        /// The file name it was added from, if exactly one image is selected and it has one.
+        name: Option<String>,
+        /// When it was added (Unix seconds), if exactly one image is selected and it's known.
+        added: Option<i64>,
     },
     Notes {
         count: usize,
@@ -126,6 +130,7 @@ pub fn summarize(items: &[&Item]) -> SelectionSummary {
         ElementType::Image => {
             let imgs: Vec<_> = items.iter().filter_map(|i| i.as_image()).collect();
             let turns = imgs[0].look.quarter_turns;
+            let single = (count == 1).then_some(imgs[0]);
             SelectionSummary::Images {
                 count,
                 flip_h: Tri::of(imgs.iter().map(|i| i.look.flip_h)),
@@ -136,6 +141,8 @@ pub fn summarize(items: &[&Item]) -> SelectionSummary {
                     .iter()
                     .all(|i| i.look.quarter_turns == turns)
                     .then_some(u16::from(turns) * 90),
+                name: single.and_then(|i| i.name.clone()),
+                added: single.and_then(|i| i.added),
             }
         }
         ElementType::Frame => SelectionSummary::Frames {
@@ -207,6 +214,8 @@ mod tests {
                 grayscale: Tri::Mixed,
                 cropped: Tri::No,
                 rotation: Some(90),
+                name: None,
+                added: None,
             }
         );
         b.as_image_mut().unwrap().look.quarter_turns = 2;
@@ -214,6 +223,31 @@ mod tests {
             panic!()
         };
         assert_eq!(rotation, None);
+    }
+
+    #[test]
+    fn name_and_added_time_only_for_a_single_image() {
+        let mut a = image(0);
+        let img = a.as_image_mut().unwrap();
+        img.name = Some("forest.jpg".into());
+        img.added = Some(1_764_590_400);
+        let SelectionSummary::Images { name, added, .. } = summarize(&[&a]) else {
+            panic!()
+        };
+        assert_eq!(name.as_deref(), Some("forest.jpg"));
+        assert_eq!(added, Some(1_764_590_400));
+
+        let b = a.clone();
+        let SelectionSummary::Images { name, added, .. } = summarize(&[&a, &b]) else {
+            panic!()
+        };
+        assert_eq!((name, added), (None, None));
+
+        let plain = image(2);
+        let SelectionSummary::Images { name, added, .. } = summarize(&[&plain]) else {
+            panic!()
+        };
+        assert_eq!((name, added), (None, None));
     }
 
     #[test]

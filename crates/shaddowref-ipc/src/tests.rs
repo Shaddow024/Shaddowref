@@ -59,7 +59,20 @@ fn request_wire_format() {
         r.request,
         Request::AddImage {
             source: ImageSource::Url("https://x/y.png".into()),
-            at: Some(Vec2::new(1.0, 2.0))
+            at: Some(Vec2::new(1.0, 2.0)),
+            name: None,
+        }
+    );
+    let r: RequestEnvelope = serde_json::from_str(
+        r#"{"id":5,"method":"add_image","params":{"source":{"base64":"AAAA"},"name":"forest.jpg"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        r.request,
+        Request::AddImage {
+            source: ImageSource::Base64("AAAA".into()),
+            at: None,
+            name: Some("forest.jpg".into()),
         }
     );
     let r: RequestEnvelope =
@@ -129,10 +142,17 @@ fn every_request_roundtrips() {
         Request::AddImage {
             source: ImageSource::Path("/a.png".into()),
             at: None,
+            name: None,
+        },
+        Request::AddImage {
+            source: ImageSource::Path("/a.png".into()),
+            at: None,
+            name: Some("forest.jpg".into()),
         },
         Request::AddImage {
             source: ImageSource::Base64("AAAA".into()),
             at: None,
+            name: None,
         },
         Request::AddFrame {
             rect: None,

@@ -234,6 +234,7 @@ impl CanvasWidget {
         let mut board = imp.board.borrow_mut();
         let mut cmds = Vec::with_capacity(imgs.len());
         let mut ids = Vec::with_capacity(imgs.len());
+        let added = unix_now();
         for (img, position) in imgs.iter().zip(positions) {
             textures
                 .entry(img.asset.clone())
@@ -243,12 +244,12 @@ impl CanvasWidget {
                 .or_insert_with(|| img.bytes.clone());
             let id = board.alloc_id();
             ids.push(id);
-            cmds.push(Command::AddItem(Item::image(
-                id,
-                img.asset.clone(),
-                position,
-                img.size(),
-            )));
+            let mut item = Item::image(id, img.asset.clone(), position, img.size());
+            if let Some(data) = item.as_image_mut() {
+                data.name = img.name.clone();
+                data.added = added;
+            }
+            cmds.push(Command::AddItem(item));
         }
         (Command::Batch(cmds), ids)
     }
@@ -297,4 +298,13 @@ impl CanvasWidget {
             .collect();
         self.add_images_with(imgs, positions);
     }
+}
+
+/// The current time in Unix seconds, for `ImageData::added` (`None` if the clock is
+/// before 1970).
+fn unix_now() -> Option<i64> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since.as_secs()).ok()
 }

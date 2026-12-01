@@ -73,6 +73,9 @@ pub struct AddImageArgs {
     pub x: Option<f64>,
     /// World y of the image center.
     pub y: Option<f64>,
+    /// File name to remember for the image (e.g. `forest.jpg`; one path component). Default:
+    /// the file name of `path`/`url`.
+    pub name: Option<String>,
 }
 
 impl AddImageArgs {
@@ -99,9 +102,18 @@ impl AddImageArgs {
         } else {
             ImageSource::Base64(self.base64.clone().unwrap_or_default())
         };
+        let name = match self.name.as_deref() {
+            Some(n) if !shaddowref_core::image_name::is_valid(n) => {
+                return Err(
+                    "`name` must be a file name: not blank, no `/`, no control characters".into(),
+                );
+            }
+            n => n.map(str::to_owned),
+        };
         Ok(Request::AddImage {
             source,
             at: optional_point(self.x, self.y)?,
+            name,
         })
     }
 }
@@ -382,9 +394,35 @@ mod tests {
             blank_ignored.to_request().unwrap(),
             Request::AddImage {
                 source: ImageSource::Path("/a.png".into()),
-                at: None
+                at: None,
+                name: None,
             }
         );
+    }
+
+    #[test]
+    fn image_name_is_passed_on_and_validated() {
+        let named = AddImageArgs {
+            base64: Some("AAAA".into()),
+            name: Some("forest.jpg".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            named.to_request().unwrap(),
+            Request::AddImage {
+                source: ImageSource::Base64("AAAA".into()),
+                at: None,
+                name: Some("forest.jpg".into()),
+            }
+        );
+        for bad in ["", "  ", "a/b.png", "..", "x\ny.png"] {
+            let a = AddImageArgs {
+                path: Some("/a.png".into()),
+                name: Some(bad.into()),
+                ..Default::default()
+            };
+            assert!(a.to_request().is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -399,7 +437,8 @@ mod tests {
             url.to_request().unwrap(),
             Request::AddImage {
                 source: ImageSource::Url("https://x/y.png".into()),
-                at: Some(Vec2::new(10.0, -5.0))
+                at: Some(Vec2::new(10.0, -5.0)),
+                name: None,
             }
         );
         let b64 = AddImageArgs {
@@ -410,7 +449,8 @@ mod tests {
             b64.to_request().unwrap(),
             Request::AddImage {
                 source: ImageSource::Base64("AAAA".into()),
-                at: None
+                at: None,
+                name: None,
             }
         );
         let only_x = AddImageArgs {

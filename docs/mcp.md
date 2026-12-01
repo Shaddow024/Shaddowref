@@ -58,6 +58,8 @@ Logs go to stderr; set `RUST_LOG=shaddowref_mcp=debug` (or `rmcp=debug`) for mor
   the top-left corner of the bounding box in **world coordinates** (x right, y down;
   1 world unit = 1 image pixel at 100% zoom).
 - Elements are listed bottom to top; later ones draw on top.
+- Images may carry `name` (the file name they were added from, e.g. `forest.jpg`) and
+  `added` (when they were added to the board, Unix seconds UTC). Both are absent when unknown.
 
 ## Tools
 
@@ -66,7 +68,7 @@ Logs go to stderr; set `RUST_LOG=shaddowref_mcp=debug` (or `rmcp=debug`) for mor
 | `board_info` | File, unsaved changes, counts per type, world bounds, selection |
 | `list_elements` | All elements as JSON |
 | `get_elements(ids)` | Some elements as JSON |
-| `add_image(path \| url \| base64, x?, y?)` | Add an image (exactly one source; centered on x/y or the view) |
+| `add_image(path \| url \| base64, x?, y?, name?)` | Add an image (exactly one source; centered on x/y or the view; `name` overrides the file name taken from `path`/`url`) |
 | `add_note(text, x?, y?, font_size?, width?)` | Add a text note (top-left at x/y) |
 | `add_frame(title?, around? \| x, y, width, height)` | Add a frame around elements or covering a rectangle |
 | `add_arrow(from_x, from_y, to_x, to_y)` | Add an arrow (head at `to`) |

@@ -211,7 +211,7 @@ impl ShaddowrefServer {
     }
 
     #[tool(
-        description = "Add an image from exactly one of: absolute local `path`, http(s) `url`, or `base64` file bytes. Centered on (x, y) if given, else on the current view. Returns the new id."
+        description = "Add an image from exactly one of: absolute local `path`, http(s) `url`, or `base64` file bytes. Centered on (x, y) if given, else on the current view. `name` overrides the remembered file name (default: from `path`/`url`). Returns the new id."
     )]
     async fn add_image(
         &self,

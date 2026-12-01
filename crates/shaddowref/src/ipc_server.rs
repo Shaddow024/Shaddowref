@@ -626,7 +626,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
         Request::GetItems { ids } => Ok(Response::Items {
             items: find_items(&canvas.items(), &ids)?,
         }),
-        Request::AddImage { source, at } => add_image(&canvas, source, at).await,
+        Request::AddImage { source, at, name } => add_image(&canvas, source, at, name).await,
         Request::AddNote {
             text,
             at,
@@ -830,8 +830,16 @@ async fn add_image(
     canvas: &CanvasWidget,
     source: ImageSource,
     at: Option<Vec2>,
+    name: Option<String>,
 ) -> Result<Response, IpcError> {
     let at = check_point(at.unwrap_or_else(|| view_center(canvas)), "at")?;
+    if let Some(n) = name.as_deref()
+        && !shaddowref_core::image_name::is_valid(n)
+    {
+        return Err(invalid(format!(
+            "name must be a file name (not blank, no `/`, no control characters): {n:?}"
+        )));
+    }
     let source = match source {
         ImageSource::Path(p) => import::Source::Path(p),
         ImageSource::Url(u) => import::Source::Url(u),
@@ -842,11 +850,14 @@ async fn add_image(
     let placeholder = canvas.add_placeholder(at);
     let loaded = import::load_source(source, &cfg).await;
     canvas.remove_placeholder(placeholder);
-    let img = loaded.map_err(|e| match e {
+    let mut img = loaded.map_err(|e| match e {
         import::SourceError::Invalid(m) => invalid(m),
         import::SourceError::NotFound(m) => ipc_err(ErrorCode::NotFound, m),
         import::SourceError::Failed(e) => failed(format!("could not load the image: {e:#}")),
     })?;
+    if name.is_some() {
+        img.name = name;
+    }
     // The canvas allocates the id; the new one is whatever wasn't there before.
     let before: HashSet<ItemId> = canvas.items().iter().map(|i| i.id).collect();
     canvas.add_images_at(std::slice::from_ref(&img), at, generation);
