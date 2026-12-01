@@ -528,7 +528,7 @@ pub fn edit_item(canvas: &CanvasWidget, id: ItemId) {
 /// added to the board when editing ends with some text.
 pub fn add(canvas: &CanvasWidget) {
     finish_editing(canvas);
-    let (width, font_size) = rules::new_note_geometry(canvas.camera().zoom());
+    let (width, font_size) = rules::new_note_geometry();
     let position = canvas.screen_to_world(canvas.zoom_anchor());
     let id = canvas.alloc_item_id();
     let data = NoteData {

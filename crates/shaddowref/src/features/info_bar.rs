@@ -22,9 +22,15 @@ struct Parts {
     text_controls: gtk::Box,
 }
 
+/// Height of the info bar in pixels (without its bottom border).
+const BAR_HEIGHT: i32 = 32;
+
 pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.add_css_class("info-bar");
+    // Fixed height (see style.css: all controls are 22px). Children are centred, so the bar
+    // looks the same whatever is selected.
+    bar.set_size_request(-1, BAR_HEIGHT);
     // The bar itself never takes focus; its buttons are non-focusable too. (Not
     // `set_can_focus(false)`: that would also lock out the font-size field.)
     bar.set_focusable(false);
@@ -47,11 +53,13 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     text_controls.add_css_class("text-controls");
     text_controls.set_widget_name("text-controls");
     text_controls.set_visible(false);
+    text_controls.set_valign(gtk::Align::Center);
     crate::features::text_controls::populate(canvas, &text_controls);
     bar.append(&text_controls);
 
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     chips.add_css_class("chips");
+    chips.set_valign(gtk::Align::Center);
     bar.append(&chips);
 
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);

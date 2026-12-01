@@ -7,8 +7,8 @@ use crate::board::NoteData;
 
 /// Padding inside the note box, as a fraction of the font size.
 pub const PADDING_EM: f64 = 0.4;
-/// Width of a new note on screen (pixels).
-pub const NEW_NOTE_SCREEN_WIDTH: f64 = 240.0;
+/// Width of a new note (world units).
+pub const NEW_NOTE_WIDTH: f64 = 240.0;
 /// Font sizes that [`step_font_size`] moves between (world units).
 pub const FONT_SIZE_STEPS: &[f64] = &[
     4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0,
@@ -56,20 +56,11 @@ pub fn fit(note: &NoteData, measure: impl FnOnce(&NoteData) -> f64) -> NoteData 
     n
 }
 
-/// Width and font size for a new note at camera `zoom`: it appears
-/// [`NEW_NOTE_SCREEN_WIDTH`] pixels wide with the default font size on screen (as far as
-/// the font size range allows).
-pub fn new_note_geometry(zoom: f64) -> (f64, f64) {
-    let zoom = if zoom.is_finite() && zoom > 0.0 {
-        zoom
-    } else {
-        1.0
-    };
-    // Whole numbers: the info bar shows integer sizes, and a fractional size would be
-    // silently rounded (and recorded) by the first +/- click.
-    let font = clamp_font_size((NoteData::DEFAULT_FONT_SIZE / zoom).round());
-    let width = (NEW_NOTE_SCREEN_WIDTH / zoom).max(min_width(font));
-    (width, font)
+/// Width and font size of a new note, in world units. They don't depend on the zoom, so
+/// every new note gets the same font size on the board (like images keep their size).
+pub fn new_note_geometry() -> (f64, f64) {
+    let font = NoteData::DEFAULT_FONT_SIZE;
+    (NEW_NOTE_WIDTH.max(min_width(font)), font)
 }
 
 /// The font size `steps` entries along [`FONT_SIZE_STEPS`] from `current` (up if positive).
@@ -111,14 +102,6 @@ pub fn toggle_target(states: impl IntoIterator<Item = bool>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn new_note_font_size_is_a_whole_number() {
-        for zoom in [0.3, 0.77, 1.0, 1.37, 2.5] {
-            let (_, font) = new_note_geometry(zoom);
-            assert_eq!(font, font.round(), "zoom {zoom}");
-        }
-    }
-
     use super::*;
     use crate::geometry::Vec2;
 
@@ -188,15 +171,11 @@ mod tests {
     }
 
     #[test]
-    fn new_note_looks_the_same_on_screen_at_any_zoom() {
-        assert_eq!(new_note_geometry(1.0), (240.0, 24.0));
-        assert_eq!(new_note_geometry(2.0), (120.0, 12.0));
-        assert_eq!(new_note_geometry(0.5), (480.0, 48.0));
-        // Font clamped at extreme zoom; the box still fits it.
-        let (w, f) = new_note_geometry(100.0);
-        assert_eq!(f, NoteData::MIN_FONT_SIZE);
+    fn new_notes_have_the_same_size_on_the_board_at_any_zoom() {
+        let (w, f) = new_note_geometry();
+        assert_eq!(f, NoteData::DEFAULT_FONT_SIZE);
+        assert_eq!(w, NEW_NOTE_WIDTH);
         assert!(w >= min_width(f));
-        assert_eq!(new_note_geometry(0.0), (240.0, 24.0));
     }
 
     #[test]

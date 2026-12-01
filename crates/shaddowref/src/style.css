@@ -63,9 +63,44 @@
   background-color: @bar;
   color: @text;
   border-bottom: 1px solid @border;
-  min-height: 28px;
+  /* Fixed height (also set in info_bar.rs): every control below is 22px tall, so the bar
+   * never changes height with what is selected. */
+  min-height: 32px;
   padding: 0 8px;
   font-size: 0.9em;
+}
+
+/* One height for every control in the bar: buttons, toggles, the font dropdown, the size
+ * spin button, chips and key caps. Theme paddings/min-heights are reset so a GTK theme
+ * can't make one of them taller. */
+.info-bar button,
+.info-bar dropdown > button,
+.info-bar spinbutton,
+.info-bar .chip,
+.info-bar .modal-hint .keycap {
+  min-height: 22px;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.info-bar spinbutton > text,
+.info-bar spinbutton > button,
+.info-bar dropdown > button > box {
+  min-height: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.info-bar spinbutton > button {
+  min-width: 18px;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+.info-bar dropdown > button {
+  padding-left: 8px;
+  padding-right: 6px;
 }
 
 .info-bar separator {
@@ -87,7 +122,8 @@
   color: @accent_text;
   background-color: @accent_fill;
   border-radius: 4px;
-  padding: 1px 6px;
+  padding-left: 6px;
+  padding-right: 6px;
   font-size: 0.9em;
 }
 
@@ -106,10 +142,9 @@
 }
 
 .info-bar .help-button {
-  min-height: 20px;
-  min-width: 20px;
-  padding: 0 6px;
-  margin: 3px 0;
+  min-width: 22px;
+  padding-left: 6px;
+  padding-right: 6px;
   color: @accent_text;
   font-weight: bold;
 }
@@ -117,8 +152,8 @@
 /* Note controls in the info bar. */
 .text-controls .text-control {
   min-width: 22px;
-  min-height: 20px;
-  padding: 0 4px;
+  padding-left: 4px;
+  padding-right: 4px;
   color: @text;
 }
 .text-controls .text-control:checked {
@@ -129,8 +164,10 @@
 .text-controls .partial {
   opacity: 0.6;
 }
-.text-controls spinbutton.text-font-size {
-  min-height: 20px;
+
+.info-bar dropdown > button,
+.info-bar spinbutton {
+  border-radius: 4px;
 }
 
 /* Focus rings follow the accent. */
@@ -211,10 +248,9 @@ popover.help-overlay .key {
   color: @text_strong;
   background-color: @raised;
   border: 1px solid @border;
-  border-bottom-width: 2px;
   border-radius: 4px;
-  padding: 0 5px;
-  min-height: 16px;
+  padding-left: 5px;
+  padding-right: 5px;
 }
 
 .info-bar .modal-hint .hint-verb {
