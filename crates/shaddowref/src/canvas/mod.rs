@@ -72,6 +72,32 @@ impl CanvasWidget {
         Rect::from_origin_size(cam.world_to_screen(r.min), r.size() * cam.zoom())
     }
 
+    /// The active crop session, if it still matches the board. A session whose image was
+    /// changed or removed (undo, document replaced, ...) is dropped here.
+    pub fn crop_session(&self) -> Option<crate::features::crop::CropSession> {
+        let imp = self.imp();
+        let session = imp.crop.borrow().clone()?;
+        let still_valid = session.generation == imp.generation.get()
+            && imp.board.borrow().item(session.id) == Some(&session.original);
+        if still_valid {
+            Some(session)
+        } else {
+            tracing::debug!("crop target changed; leaving crop mode");
+            imp.crop.replace(None);
+            self.queue_draw();
+            None
+        }
+    }
+
+    /// Set (or clear) the crop session; returns the previous one.
+    pub fn replace_crop_session(
+        &self,
+        session: Option<crate::features::crop::CropSession>,
+    ) -> Option<crate::features::crop::CropSession> {
+        self.queue_draw();
+        self.imp().crop.replace(session)
+    }
+
     /// Update the space-menu state: shows/hides the panel and the grab cursor.
     pub fn set_leader(&self, leader: Leader) {
         let old = self.imp().leader.replace(leader);
