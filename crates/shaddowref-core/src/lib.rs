@@ -4,6 +4,7 @@ pub mod board;
 pub mod camera;
 pub mod config;
 pub mod edit;
+pub mod export;
 pub mod format;
 pub mod geometry;
 pub mod history;

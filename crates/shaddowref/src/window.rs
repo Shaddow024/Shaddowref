@@ -22,6 +22,14 @@ impl MainWindow {
     }
 }
 
+/// The canvas of the existing main window, if there is one (doesn't create or present it).
+pub fn existing_canvas(app: &gtk::Application) -> Option<CanvasWidget> {
+    app.windows()
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::ApplicationWindow>().ok())
+        .and_then(|w| w.child().and_downcast::<CanvasWidget>())
+}
+
 /// Return the existing main window, or create it.
 pub fn present(app: &gtk::Application) -> MainWindow {
     if let Some(window) = app.active_window().and_downcast::<gtk::ApplicationWindow>() {
@@ -45,6 +53,7 @@ pub fn present(app: &gtk::Application) -> MainWindow {
     config::install(&canvas);
     document::install_close_guard(&window, &canvas);
     document::install_autosave(&canvas);
+    crate::features::click_through::install(window.upcast_ref());
 
     window.present();
     canvas.grab_focus();

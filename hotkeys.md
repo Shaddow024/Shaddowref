@@ -53,6 +53,20 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space e` | Export the board as PNG | `export-png` |
 | `space t` | Toggle click-through (see below) | `toggle-click-through` |
 
+## Click-through
+
+`space t` toggles click-through mode: the window stops receiving mouse and touchpad input, so clicks
+go to the windows below (for tracing over a reference). The canvas is dimmed while it is on. The keyboard
+still works while the window has focus, but since clicking no longer focuses it, turn the mode off from
+anywhere with
+
+```sh
+shaddowref --click-through
+```
+
+which toggles it in the running instance (bind it to a key in niri, see `data/niri-example.kdl`).
+It exits with status 1 if Shaddowref isn't running.
+
 ## Selection & editing
 
 | Keys | Action | Action id |
