@@ -13,7 +13,7 @@ use gtk::{gio, glib};
 use gtk4 as gtk;
 use shaddowref_core::config::DEFAULT_CONFIG_TOML;
 
-pub const APP_ID: &str = "io.github.shaddowref";
+pub const APP_ID: &str = "io.github.Shaddow024.Shaddowref";
 
 fn main() -> glib::ExitCode {
     tracing_subscriber::fmt()
@@ -46,6 +46,8 @@ fn main() -> glib::ExitCode {
         .build();
 
     app.connect_startup(|_| {
+        // Installed as data/icons/<APP_ID>.svg (see install.sh).
+        gtk::Window::set_default_icon_name(APP_ID);
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));
         if let Some(display) = gtk::gdk::Display::default() {

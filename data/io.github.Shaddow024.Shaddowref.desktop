@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Shaddowref
+GenericName=Reference Board
+Comment=Arrange reference images on an infinite canvas
+Exec=shaddowref %U
+Icon=io.github.Shaddow024.Shaddowref
+Terminal=false
+Categories=Graphics;2DGraphics;Viewer;
+Keywords=reference;moodboard;images;canvas;pureref;
+MimeType=application/x-shaddowref;image/png;image/jpeg;image/webp;image/gif;image/bmp;image/tiff;
+StartupNotify=true
+SingleMainWindow=true
