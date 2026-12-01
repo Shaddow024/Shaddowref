@@ -13,6 +13,10 @@
 //!   A lone selected arrow has endpoint handles instead of corner handles
 //! - Crop mode (`features::crop`): left drags the crop frame; Enter/Escape apply/cancel
 //! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
+//! - Escape or a right-click cancels a move/scale/rubber-band/arrow drag (nothing is applied;
+//!   the rest of that drag is ignored)
+//! - Dragging near the edge of the view (or outside it) scrolls the view that way
+//!   (`shaddowref_core::edge_scroll`), driven by a frame-clock tick while the drag lasts
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
@@ -22,6 +26,7 @@ use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use shaddowref_core::board::ItemId;
 use shaddowref_core::crop::CropHandle;
+use shaddowref_core::edge_scroll;
 use shaddowref_core::edit::{Corner, Preview, commit_drag, corner_at, scale_factor_for_drag};
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, KeyCombo, Modifiers, Step};
@@ -35,6 +40,7 @@ pub fn install(canvas: &CanvasWidget) {
     install_motion(canvas);
     install_scroll(canvas);
     install_drag(canvas);
+    install_cancel_click(canvas);
     install_pinch(canvas);
     install_keys(canvas);
 }
@@ -100,10 +106,12 @@ pub enum Drag {
         anchor: Vec2,
         corner: Vec2,
     },
-    /// Rubber-band selection from world point `start`; `base` is kept (Shift).
+    /// Rubber-band selection from world point `start`; `base` is kept (Shift). `before` is
+    /// the selection before the press (restored on cancel).
     Rubber {
         start: Vec2,
         base: Vec<ItemId>,
+        before: Vec<ItemId>,
     },
     /// Crop mode: dragging `handle` of the crop frame, which was `start` (world) at the press.
     Crop {
@@ -119,6 +127,34 @@ pub enum Drag {
     DrawArrow {
         start: Vec2,
     },
+    /// Cancelled (Escape / right-click): the rest of this drag is ignored.
+    Cancelled,
+}
+
+impl Drag {
+    /// Whether Escape / right-click can cancel this drag.
+    pub fn cancellable(&self) -> bool {
+        matches!(
+            self,
+            Drag::Move { .. }
+                | Drag::Scale { .. }
+                | Drag::Rubber { .. }
+                | Drag::ArrowEnd { .. }
+                | Drag::DrawArrow { .. }
+        )
+    }
+
+    /// Whether the view scrolls when the pointer nears its edge during this drag.
+    fn edge_scrolls(&self) -> bool {
+        matches!(
+            self,
+            Drag::Move { moved: true, .. }
+                | Drag::Scale { .. }
+                | Drag::Rubber { .. }
+                | Drag::ArrowEnd { .. }
+                | Drag::DrawArrow { .. }
+        )
+    }
 }
 
 /// What a press on an image does if it is released without moving.
@@ -137,11 +173,16 @@ const HANDLE_HIT_RADIUS: f64 = 10.0;
 /// Smallest scale factor a single handle drag may apply.
 const MIN_DRAG_SCALE: f64 = 0.02;
 
-/// The world move delta for a pointer `offset` (screen pixels) of the current move drag;
-/// with `snap` (Ctrl held), adjusted so the dragged items' top-left lands on the grid.
-fn move_delta(c: &CanvasWidget, offset: Vec2, snap: bool) -> Vec2 {
+/// The world move delta of the current move drag with the pointer at screen point `pointer`:
+/// the world point under it now minus the one under it at the press (so it stays right when
+/// the view scrolls mid-drag). With `snap` (Ctrl held), adjusted so the dragged items'
+/// top-left lands on the grid.
+fn move_delta(c: &CanvasWidget, pointer: Vec2, snap: bool) -> Vec2 {
     let imp = c.imp();
-    let delta = offset / imp.camera.borrow().zoom();
+    let Some(press) = imp.move_press.get() else {
+        return Vec2::ZERO;
+    };
+    let delta = c.screen_to_world(pointer) - press;
     match imp.move_origin.get() {
         Some(origin) if snap => {
             let size = imp.config.borrow().canvas.grid_size;
@@ -151,11 +192,12 @@ fn move_delta(c: &CanvasWidget, offset: Vec2, snap: bool) -> Vec2 {
     }
 }
 
-/// Re-show the move preview for the last pointer offset (e.g. after Ctrl changed).
+/// Re-show the move preview for the last pointer position (e.g. after Ctrl changed).
 fn refresh_move_preview(c: &CanvasWidget, snap: bool) {
     let imp = c.imp();
+    imp.drag_snap.set(snap);
     if matches!(imp.preview.get(), Some(Preview::Move(_))) {
-        let delta = move_delta(c, imp.move_offset.get(), snap);
+        let delta = move_delta(c, imp.drag_pointer.get(), snap);
         imp.preview.set(Some(Preview::Move(delta)));
         c.queue_draw();
     }
@@ -246,12 +288,233 @@ impl CanvasWidget {
                 }
             }
             None => {
-                let base = if shift { self.selection() } else { Vec::new() };
+                let before = self.selection();
+                let base = if shift { before.clone() } else { Vec::new() };
                 self.set_selection(base.clone());
-                Drag::Rubber { start: world, base }
+                Drag::Rubber {
+                    start: world,
+                    base,
+                    before,
+                }
             }
         }
     }
+}
+
+/// Update the current drag for the pointer at `imp.drag_pointer` (screen; the press was at
+/// screen point `start`). Called on pointer motion and on every edge auto-scroll tick, so
+/// everything here is recomputed from the pointer's *world* position through the camera.
+fn update_drag(c: &CanvasWidget, start: Vec2) {
+    let imp = c.imp();
+    let pointer = imp.drag_pointer.get();
+    let offset = pointer - start;
+    let tool = imp.drag.borrow().clone();
+    match tool {
+        Drag::None | Drag::Cancelled => {}
+        Drag::Pan => {
+            let delta = offset - imp.drag_applied.replace(offset);
+            c.pan_by(delta);
+        }
+        Drag::Move {
+            moved,
+            on_click,
+            raise,
+        } => {
+            if !moved && offset.length() < CLICK_SLOP {
+                return;
+            }
+            imp.drag.replace(Drag::Move {
+                moved: true,
+                on_click,
+                raise,
+            });
+            // Show the dragged images on top while moving if they'll be raised.
+            imp.preview_on_top.set(raise);
+            let delta = move_delta(c, pointer, imp.drag_snap.get());
+            imp.preview.set(Some(Preview::Move(delta)));
+            // The frame under the pointer (dragged frames excluded) is the drop target.
+            let hovered = if imp.drag_members.borrow().is_empty() {
+                None
+            } else {
+                let world = c.screen_to_world(pointer);
+                let board = imp.board.borrow();
+                let dragged_frames: Vec<_> = imp
+                    .drag_ids
+                    .borrow()
+                    .iter()
+                    .copied()
+                    .filter(|&id| board.item(id).is_some_and(|it| it.as_frame().is_some()))
+                    .collect();
+                shaddowref_core::frames::frame_at(&board, world, &dragged_frames)
+            };
+            if imp.drop_frame.replace(hovered) != hovered || !moved {
+                c.notify_state_changed(); // the info bar hint
+            }
+            c.queue_draw();
+        }
+        Drag::Scale { anchor, corner } => {
+            let world = c.screen_to_world(pointer);
+            let factor = scale_factor_for_drag(anchor, corner, world, MIN_DRAG_SCALE);
+            imp.preview.set(Some(Preview::Scale { anchor, factor }));
+            c.queue_draw();
+        }
+        Drag::Crop {
+            handle,
+            start: frame,
+        } => crop::drag_to(c, handle, frame, offset),
+        Drag::ArrowEnd { id, end } => {
+            arrows::drag_endpoint(c, id, end, c.screen_to_world(pointer));
+        }
+        Drag::DrawArrow { start: world_start } => {
+            arrows::drag_new(c, world_start, c.screen_to_world(pointer));
+        }
+        Drag::Rubber {
+            start: world_start,
+            base,
+            ..
+        } => {
+            let world_now = c.screen_to_world(pointer);
+            let rect = Rect::from_origin_size(world_start, world_now - world_start);
+            imp.rubber.set(Some(rect));
+            let mut sel = base;
+            for id in imp.board.borrow().ids_in_rect(&rect) {
+                if !sel.contains(&id) {
+                    sel.push(id);
+                }
+            }
+            c.set_selection(sel);
+        }
+    }
+}
+
+/// The edge auto-scroll velocity (view pixels per second) for the current drag and pointer.
+fn edge_velocity(c: &CanvasWidget) -> Vec2 {
+    let imp = c.imp();
+    if !imp.drag.borrow().edge_scrolls() {
+        return Vec2::ZERO;
+    }
+    edge_scroll::velocity(
+        imp.drag_pointer.get(),
+        c.viewport(),
+        edge_scroll::ZONE_PX,
+        edge_scroll::MAX_SPEED_PX_PER_S,
+    )
+}
+
+/// Start the edge auto-scroll tick if the pointer is in an edge zone and it isn't running.
+fn start_edge_scroll(c: &CanvasWidget) {
+    let imp = c.imp();
+    if imp.edge_tick.borrow().is_some() || edge_velocity(c) == Vec2::ZERO {
+        return;
+    }
+    imp.edge_last.set(None);
+    let id = c.add_tick_callback(|c, clock| edge_scroll_tick(c, clock.frame_time()));
+    imp.edge_tick.replace(Some(id));
+}
+
+/// One frame of edge auto-scroll: pan the view, then re-run the drag for the (unchanged)
+/// screen pointer, which is now over a different world point. Stops by itself once the
+/// pointer leaves the edge zones or the drag ends.
+fn edge_scroll_tick(c: &CanvasWidget, now_us: i64) -> glib::ControlFlow {
+    let imp = c.imp();
+    let velocity = edge_velocity(c);
+    if velocity == Vec2::ZERO {
+        // Returning `Break` removes the callback; drop the id without removing it again.
+        imp.edge_tick.replace(None);
+        imp.edge_last.set(None);
+        return glib::ControlFlow::Break;
+    }
+    // The first tick only records the time.
+    let dt = imp
+        .edge_last
+        .replace(Some(now_us))
+        .map_or(0.0, |last| (now_us - last) as f64 / 1e6);
+    let step = edge_scroll::step(velocity, dt);
+    if step != Vec2::ZERO {
+        // The view moves towards the edge: content moves the other way.
+        c.pan_by(-step);
+        let start = imp.drag_pointer.get(); // only used for the click slop / crop offset
+        update_drag(c, start);
+    }
+    glib::ControlFlow::Continue
+}
+
+fn stop_edge_scroll(c: &CanvasWidget) {
+    if let Some(id) = c.imp().edge_tick.take() {
+        id.remove();
+    }
+    c.imp().edge_last.set(None);
+}
+
+/// Forget everything about the current drag except `imp.drag` itself: preview, rubber band,
+/// sketch, drag targets, frame-drop state, auto-scroll. Nothing is applied.
+fn reset_drag_state(c: &CanvasWidget) {
+    let imp = c.imp();
+    stop_edge_scroll(c);
+    imp.preview.set(None);
+    imp.preview_on_top.set(false);
+    imp.rubber.set(None);
+    c.take_sketch();
+    imp.drag_ids.replace(Vec::new());
+    imp.drag_members.replace(Vec::new());
+    imp.drop_frame.set(None);
+    imp.frame_toggle.set(false);
+    imp.move_origin.set(None);
+    imp.move_press.set(None);
+    imp.drag_snap.set(false);
+    c.notify_state_changed(); // clear the info bar hint
+    c.queue_draw();
+}
+
+impl CanvasWidget {
+    /// Escape / right-click during a move, scale, rubber-band or arrow drag: drop the preview
+    /// without applying anything (a rubber band restores the previous selection) and ignore
+    /// the rest of the drag. Returns whether there was such a drag.
+    pub fn cancel_drag(&self) -> bool {
+        let imp = self.imp();
+        let tool = imp.drag.borrow().clone();
+        if !tool.cancellable() {
+            return false;
+        }
+        imp.drag.replace(Drag::Cancelled);
+        reset_drag_state(self);
+        if let Drag::Rubber { before, .. } = tool {
+            self.set_selection(before);
+        }
+        let cursor = if imp.leader.get().is_held() {
+            Some("grab")
+        } else if arrows::tool_active(self) {
+            Some("crosshair")
+        } else {
+            None
+        };
+        self.set_cursor_from_name(cursor);
+        tracing::debug!("drag cancelled");
+        true
+    }
+}
+
+/// A right-click during a drag cancels it. A raw-event controller in the capture phase,
+/// because the drag gesture owns the pointer sequence and ignores other buttons.
+fn install_cancel_click(canvas: &CanvasWidget) {
+    let legacy = gtk::EventControllerLegacy::new();
+    legacy.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let w = canvas.downgrade();
+    legacy.connect_event(move |_, event| {
+        let Some(c) = w.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        let secondary = event.event_type() == gdk::EventType::ButtonPress
+            && event
+                .downcast_ref::<gdk::ButtonEvent>()
+                .is_some_and(|b| b.button() == gdk::BUTTON_SECONDARY);
+        if secondary && c.cancel_drag() {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    canvas.add_controller(legacy);
 }
 
 fn install_drag(canvas: &CanvasWidget) {
@@ -314,125 +577,55 @@ fn install_drag(canvas: &CanvasWidget) {
             return;
         }
         g.set_state(gtk::EventSequenceState::Claimed);
+        let imp = c.imp();
+        let press = Vec2::new(x, y);
+        imp.drag_pointer.set(press);
+        imp.drag_snap.set(ctrl_held(g.current_event_state()));
         let mut tool = tool;
         match &mut tool {
             Drag::Pan => {
-                c.imp().drag_applied.set(Vec2::ZERO);
+                imp.drag_applied.set(Vec2::ZERO);
                 c.set_cursor_from_name(Some("grabbing"));
             }
             // Frames carry their contents along and stay behind them (no raising).
             Drag::Move { raise, .. } => {
-                let (ids, has_frame) =
-                    shapes::drag_targets(&c.imp().board.borrow(), &c.selection());
+                let (ids, has_frame) = shapes::drag_targets(&imp.board.borrow(), &c.selection());
                 *raise &= !has_frame;
-                let origin = c.imp().board.borrow().bounds_of(&ids).map(|r| r.min);
-                c.imp().move_origin.set(origin);
-                c.imp().move_offset.set(Vec2::ZERO);
-                c.imp().drag_ids.replace(ids);
+                let origin = imp.board.borrow().bounds_of(&ids).map(|r| r.min);
+                imp.move_origin.set(origin);
+                imp.move_press.set(Some(c.screen_to_world(press)));
+                imp.drag_ids.replace(ids);
                 // The dragged non-frame elements may join or leave frames on release.
                 let members: Vec<_> = c
                     .selection()
                     .into_iter()
                     .filter(|&id| c.item(id).is_some_and(|it| it.as_frame().is_none()))
                     .collect();
-                c.imp().drag_members.replace(members);
-                c.imp().drop_frame.set(None);
-                c.imp().frame_toggle.set(false);
+                imp.drag_members.replace(members);
+                imp.drop_frame.set(None);
+                imp.frame_toggle.set(false);
             }
             Drag::Scale { .. } => {
-                c.imp().drag_ids.replace(c.selection());
+                imp.drag_ids.replace(c.selection());
             }
             _ => {}
         }
-        c.imp().drag.replace(tool);
+        imp.drag.replace(tool);
+        c.notify_state_changed(); // the info bar hint
     });
 
     let w = canvas.downgrade();
     drag.connect_drag_update(move |g, ox, oy| {
         let Some(c) = w.upgrade() else { return };
         let imp = c.imp();
-        let offset = Vec2::new(ox, oy);
         let start = g
             .start_point()
             .map(|(x, y)| Vec2::new(x, y))
             .unwrap_or_default();
-        let tool = imp.drag.borrow().clone();
-        match tool {
-            Drag::None => {}
-            Drag::Pan => {
-                let delta = offset - imp.drag_applied.replace(offset);
-                c.pan_by(delta);
-            }
-            Drag::Move {
-                moved,
-                on_click,
-                raise,
-            } => {
-                if !moved && offset.length() < CLICK_SLOP {
-                    return;
-                }
-                imp.drag.replace(Drag::Move {
-                    moved: true,
-                    on_click,
-                    raise,
-                });
-                // Show the dragged images on top while moving if they'll be raised.
-                imp.preview_on_top.set(raise);
-                imp.move_offset.set(offset);
-                let delta = move_delta(&c, offset, ctrl_held(g.current_event_state()));
-                imp.preview.set(Some(Preview::Move(delta)));
-                // The frame under the pointer (dragged frames excluded) is the drop target.
-                let hovered = if imp.drag_members.borrow().is_empty() {
-                    None
-                } else {
-                    let pointer = c.screen_to_world(start + offset);
-                    let board = imp.board.borrow();
-                    let dragged_frames: Vec<_> = imp
-                        .drag_ids
-                        .borrow()
-                        .iter()
-                        .copied()
-                        .filter(|&id| board.item(id).is_some_and(|it| it.as_frame().is_some()))
-                        .collect();
-                    shaddowref_core::frames::frame_at(&board, pointer, &dragged_frames)
-                };
-                if imp.drop_frame.replace(hovered) != hovered || !moved {
-                    c.notify_state_changed(); // the info bar hint
-                }
-                c.queue_draw();
-            }
-            Drag::Scale { anchor, corner } => {
-                let pointer = c.screen_to_world(start + offset);
-                let factor = scale_factor_for_drag(anchor, corner, pointer, MIN_DRAG_SCALE);
-                imp.preview.set(Some(Preview::Scale { anchor, factor }));
-                c.queue_draw();
-            }
-            Drag::Crop {
-                handle,
-                start: frame,
-            } => crop::drag_to(&c, handle, frame, offset),
-            Drag::ArrowEnd { id, end } => {
-                arrows::drag_endpoint(&c, id, end, c.screen_to_world(start + offset));
-            }
-            Drag::DrawArrow { start: world_start } => {
-                arrows::drag_new(&c, world_start, c.screen_to_world(start + offset));
-            }
-            Drag::Rubber {
-                start: world_start,
-                base,
-            } => {
-                let world_now = c.screen_to_world(start + offset);
-                let rect = Rect::from_origin_size(world_start, world_now - world_start);
-                imp.rubber.set(Some(rect));
-                let mut sel = base;
-                for id in imp.board.borrow().ids_in_rect(&rect) {
-                    if !sel.contains(&id) {
-                        sel.push(id);
-                    }
-                }
-                c.set_selection(sel);
-            }
-        }
+        imp.drag_pointer.set(start + Vec2::new(ox, oy));
+        imp.drag_snap.set(ctrl_held(g.current_event_state()));
+        update_drag(&c, start);
+        start_edge_scroll(&c);
     });
 
     let w = canvas.downgrade();
@@ -440,6 +633,8 @@ fn install_drag(canvas: &CanvasWidget) {
         let Some(c) = w.upgrade() else { return };
         let imp = c.imp();
         let tool = imp.drag.replace(Drag::None);
+        let start = g.start_point().map(|(x, y)| Vec2::new(x, y));
+        let end = start.map(|s| s + Vec2::new(ox, oy));
         match tool {
             Drag::Move {
                 moved: false,
@@ -456,8 +651,9 @@ fn install_drag(canvas: &CanvasWidget) {
                 let state = g.current_event_state();
                 let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
                 if let Some(Preview::Move(_)) = imp.preview.take() {
-                    // Same rule as the preview, with the final offset and Ctrl state.
-                    let delta = move_delta(&c, Vec2::new(ox, oy), ctrl_held(state));
+                    // Same rule as the preview, with the final pointer and Ctrl state.
+                    let pointer = end.unwrap_or_else(|| imp.drag_pointer.get());
+                    let delta = move_delta(&c, pointer, ctrl_held(state));
                     let ids = imp.drag_ids.take();
                     let members = imp.drag_members.take();
                     let membership = c.drag_membership();
@@ -486,29 +682,15 @@ fn install_drag(canvas: &CanvasWidget) {
             }
             Drag::Rubber { .. } => imp.rubber.set(None),
             Drag::ArrowEnd { id, .. } => arrows::finish_endpoint(&c, id),
-            Drag::DrawArrow { start } => {
-                let end = g
-                    .start_point()
-                    .map(|(x, y)| c.screen_to_world(Vec2::new(x + ox, y + oy)));
-                match end {
-                    Some(end) => arrows::finish_new(&c, start, end),
-                    None => {
-                        c.take_sketch();
-                    }
+            Drag::DrawArrow { start: world_start } => match end {
+                Some(end) => arrows::finish_new(&c, world_start, c.screen_to_world(end)),
+                None => {
+                    c.take_sketch();
                 }
-            }
-            Drag::Pan | Drag::None | Drag::Move { .. } | Drag::Crop { .. } => {}
+            },
+            Drag::Pan | Drag::None | Drag::Move { .. } | Drag::Crop { .. } | Drag::Cancelled => {}
         }
-        imp.preview.set(None);
-        imp.preview_on_top.set(false);
-        imp.drag_ids.replace(Vec::new());
-        imp.drag_members.replace(Vec::new());
-        imp.drop_frame.set(None);
-        imp.frame_toggle.set(false);
-        imp.move_origin.set(None);
-        imp.move_offset.set(Vec2::ZERO);
-        c.notify_state_changed(); // clear the info bar hint
-        c.queue_draw();
+        reset_drag_state(&c);
         let cursor = if imp.leader.get().is_held() {
             Some("grab")
         } else if arrows::tool_active(&c) {
@@ -517,8 +699,8 @@ fn install_drag(canvas: &CanvasWidget) {
             None
         };
         c.set_cursor_from_name(cursor);
-        if let Some((x, y)) = g.start_point() {
-            c.update_hover_cursor(Vec2::new(x + ox, y + oy));
+        if let Some(p) = end {
+            c.update_hover_cursor(p);
         }
     });
     // A cancelled gesture (grab broken, sequence claimed by another gesture) discards the
@@ -526,20 +708,10 @@ fn install_drag(canvas: &CanvasWidget) {
     let w = canvas.downgrade();
     drag.connect_cancel(move |_, _| {
         let Some(c) = w.upgrade() else { return };
-        let imp = c.imp();
-        if let Drag::Crop { start, .. } = imp.drag.replace(Drag::None) {
+        if let Drag::Crop { start, .. } = c.imp().drag.replace(Drag::None) {
             crop::set_frame(&c, start);
         }
-        imp.preview.set(None);
-        imp.preview_on_top.set(false);
-        imp.rubber.set(None);
-        c.take_sketch();
-        imp.drag_ids.replace(Vec::new());
-        imp.drag_members.replace(Vec::new());
-        imp.drop_frame.set(None);
-        imp.frame_toggle.set(false);
-        c.notify_state_changed();
-        c.queue_draw();
+        reset_drag_state(&c);
     });
 
     // Double-click on a note edits it; on a frame (border or title), its title. Grouped with the drag so both see the same presses.
@@ -647,8 +819,14 @@ fn install_keys(canvas: &CanvasWidget) {
         if notes::is_editing(&c) || frames::is_editing(&c) {
             return glib::Propagation::Proceed;
         }
+        // Escape during a move/scale/rubber-band/arrow drag cancels it (before anything else,
+        // e.g. leaving the arrow tool).
+        if key == gdk::Key::Escape && c.cancel_drag() {
+            return glib::Propagation::Stop;
+        }
         // F while moving elements: toggle joining / leaving a frame.
         let moving = matches!(*c.imp().drag.borrow(), Drag::Move { moved: true, .. });
+        let dragging = c.imp().drag.borrow().cancellable();
         let modifiers = gdk::ModifierType::CONTROL_MASK
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK;
@@ -668,9 +846,9 @@ fn install_keys(canvas: &CanvasWidget) {
             refresh_move_preview(&c, true);
             return glib::Propagation::Stop;
         }
-        // No other shortcuts mid-move (Ctrl is held for snapping, so ctrl+z/v/… would otherwise
-        // change the board under the move preview).
-        if moving {
+        // No other shortcuts mid-drag (Ctrl is held for snapping, so ctrl+z/v/… would otherwise
+        // change the board under the drag preview).
+        if dragging {
             return glib::Propagation::Stop;
         }
         let combo = key_combo(ctrl, key, state);

@@ -67,8 +67,18 @@ pub struct CanvasWidget {
     pub frame_toggle: Cell<bool>,
     /// Move drag: top-left of the dragged items' bounds at the start (for Ctrl-snapping).
     pub move_origin: Cell<Option<Vec2>>,
-    /// Move drag: the last pointer offset (screen pixels) from the drag start.
-    pub move_offset: Cell<Vec2>,
+    /// Move drag: the world point under the pointer at the press. The move delta is the
+    /// world point under the pointer now minus this, so panning mid-drag (edge auto-scroll,
+    /// wheel zoom) keeps the elements under the pointer.
+    pub move_press: Cell<Option<Vec2>>,
+    /// Any drag: the last pointer position (screen pixels, may be outside the widget).
+    pub drag_pointer: Cell<Vec2>,
+    /// Any drag: Ctrl is held (snap a move to the grid).
+    pub drag_snap: Cell<bool>,
+    /// Edge auto-scroll tick (`input::edge_scroll_tick`), while it runs.
+    pub edge_tick: RefCell<Option<gtk::TickCallbackId>>,
+    /// Frame-clock time (µs) of the last edge auto-scroll tick.
+    pub edge_last: Cell<Option<i64>>,
     /// `space g` flipped the grid's visibility (runtime only; see `features::grid`).
     pub grid_toggled: Cell<bool>,
     /// Rubber-band rectangle in world coordinates while selecting.

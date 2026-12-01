@@ -2,6 +2,7 @@
 
 mod document;
 mod editing;
+pub(crate) use editing::unix_now;
 mod imp;
 pub(crate) mod input;
 mod leader_menu;
@@ -23,6 +24,9 @@ const PLACEMENT_GAP: f64 = 20.0;
 const HIT_TOLERANCE_PX: f64 = 6.0;
 /// Screen-space margin around content for "frame all" (pixels).
 const FRAME_MARGIN: f64 = 40.0;
+/// One entry of a modal hint (see [`CanvasWidget::hint`]): a key and what it does.
+pub type HintItem = (&'static str, String);
+
 /// On-screen size of a loading placeholder (pixels).
 const PLACEHOLDER_SIZE: Vec2 = Vec2::new(240.0, 160.0);
 
@@ -63,6 +67,10 @@ impl CanvasWidget {
 
     pub fn viewport(&self) -> Vec2 {
         Vec2::new(self.width() as f64, self.height() as f64)
+    }
+
+    pub fn zoom(&self) -> f64 {
+        self.imp().camera.borrow().zoom()
     }
 
     pub fn screen_to_world(&self, p: Vec2) -> Vec2 {
@@ -191,69 +199,63 @@ impl CanvasWidget {
         }
     }
 
-    fn frame_title(&self, id: shaddowref_core::board::ItemId) -> String {
-        self.item(id)
-            .and_then(|f| f.as_frame().map(|f| f.title.clone()))
-            .filter(|t| !t.is_empty())
-            .map_or_else(|| "the frame".to_owned(), |t| format!("“{t}”"))
-    }
-
-    /// A short hint for the info bar: which keys do what in the current drag or tool.
-    pub fn hint(&self) -> Option<String> {
-        use shaddowref_core::frames::{Membership, live_frame};
+    /// What the keys do in the current drag or tool, Blender-status-bar style: short
+    /// `(key, verb)` pairs (the info bar shows each key as a key cap). `None` when idle.
+    pub fn hint(&self) -> Option<Vec<HintItem>> {
+        use shaddowref_core::frames::{ToggleEffect, live_frame, toggle_effect};
         let imp = self.imp();
         let drag = imp.drag.borrow().clone();
+        let cancel = || ("Esc", "Cancel".to_owned());
         match drag {
             input::Drag::Move {
                 moved: true, raise, ..
             } => {
-                let mut parts = Vec::new();
+                let mut parts = vec![cancel(), ("Ctrl", "Snap".to_owned())];
                 if raise {
-                    parts.push("Shift: keep stacking order".to_owned());
+                    parts.push(("Shift", "Keep order".to_owned()));
                 }
-                let current = {
-                    let board = imp.board.borrow();
-                    let members = imp.drag_members.borrow();
-                    members
-                        .first()
-                        .and_then(|&m| board.item(m))
-                        .and_then(|it| live_frame(&board, it))
-                };
                 if !imp.drag_members.borrow().is_empty() {
-                    let hovered = imp.drop_frame.get();
-                    let text = match (self.drag_membership(), hovered, current) {
-                        (Membership::Join(f), _, _) if Some(f) == current => {
-                            format!("F: take out of {}", self.frame_title(f))
-                        }
-                        (Membership::Join(f), _, _) => {
-                            format!("Drop to add to {} · F: don't add", self.frame_title(f))
-                        }
-                        (Membership::Keep, _, Some(f)) => {
-                            format!("Stays in {} · F: take out", self.frame_title(f))
-                        }
-                        (Membership::Leave, Some(f), _) => {
-                            format!("F: add to {}", self.frame_title(f))
-                        }
-                        (Membership::Leave, None, Some(f)) => {
-                            format!("F: keep in {}", self.frame_title(f))
-                        }
-                        _ => String::new(),
+                    let current = {
+                        let board = imp.board.borrow();
+                        let members = imp.drag_members.borrow();
+                        members
+                            .first()
+                            .and_then(|&m| board.item(m))
+                            .and_then(|it| live_frame(&board, it))
                     };
-                    if !text.is_empty() {
-                        parts.push(text);
+                    let effect =
+                        toggle_effect(imp.drop_frame.get(), current, imp.frame_toggle.get());
+                    if let Some(effect) = effect {
+                        let verb = match effect {
+                            ToggleEffect::Leave => "Leave frame",
+                            ToggleEffect::DontJoin => "Don't join",
+                            ToggleEffect::Join => "Join frame",
+                            ToggleEffect::Stay => "Stay in frame",
+                        };
+                        parts.push(("F", verb.to_owned()));
                     }
                 }
-                parts.push("Ctrl: snap to grid".to_owned());
-                Some(parts.join(" · "))
+                Some(parts)
             }
-            input::Drag::Rubber { .. } => Some("Shift: add to the selection".to_owned()),
-            input::Drag::Scale { .. } => Some("Scaling around the opposite corner".to_owned()),
-            _ if imp.arrow_tool.get() => {
-                Some("Arrow: drag from start to end · Esc: cancel".to_owned())
+            input::Drag::Rubber { base, .. } => {
+                let mut parts = vec![cancel()];
+                if base.is_empty() {
+                    parts.push(("Shift+drag", "Add".to_owned()));
+                }
+                Some(parts)
             }
-            _ if imp.crop.borrow().is_some() => {
-                Some("Crop: drag the frame or its handles · Enter: apply · Esc: cancel".to_owned())
-            }
+            input::Drag::Scale { .. }
+            | input::Drag::ArrowEnd { .. }
+            | input::Drag::DrawArrow { .. } => Some(vec![cancel()]),
+            _ if imp.arrow_tool.get() => Some(vec![
+                ("Drag", "Draw arrow".to_owned()),
+                ("Esc", "Exit".to_owned()),
+            ]),
+            _ if imp.crop.borrow().is_some() => Some(vec![
+                ("Drag", "Adjust".to_owned()),
+                ("Enter", "Apply".to_owned()),
+                ("Esc", "Cancel".to_owned()),
+            ]),
             _ => None,
         }
     }

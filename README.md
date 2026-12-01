@@ -12,7 +12,8 @@ compositor (it runs on other Wayland compositors too).
 - **Import from anywhere**: drag and drop from file managers and browsers (including Flatpak browsers
   like Firefox/Zen), paste with `Ctrl+V`, the file dialog, or the command line. Images from URLs are downloaded.
   Supports PNG, JPEG, WebP, GIF, BMP and TIFF.
-- **Editing**: select, rubber-band select, move, scale, change the stacking order, delete, with full undo/redo.
+- **Editing**: select, rubber-band select, move, scale, duplicate (`Ctrl+D`), change the stacking order, delete,
+  with full undo/redo. Dragging to the window edge scrolls the view; `Esc` or a right-click cancels a drag.
 - **Image adjustments**: rotate in 90° steps, flip, crop, grayscale. None of them change the original image.
 - **Text notes** with font, size, bold, italic and underline.
 - **Frames** that group elements (Blender-style: members move with the frame, and the frame grows to fit them),

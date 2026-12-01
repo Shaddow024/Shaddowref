@@ -152,3 +152,25 @@ popover.help-overlay .key {
   background-color: #3a3a3d;
   min-height: 1px;
 }
+
+/* ---- Modal hints (info bar, right side): key caps + short verbs, see info_bar.rs ----
+ * Neutral colours on purpose; to be re-themed with the accent colour later. */
+.info-bar .modal-hint {
+  margin: 0 4px;
+}
+
+.info-bar .modal-hint .keycap {
+  font-family: monospace;
+  font-size: 0.85em;
+  color: #e8e8e8;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  min-height: 16px;
+}
+
+.info-bar .modal-hint .hint-verb {
+  color: rgba(216, 216, 216, 0.75);
+}
