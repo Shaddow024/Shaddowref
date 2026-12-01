@@ -8,5 +8,6 @@ pub mod format;
 pub mod geometry;
 pub mod history;
 pub mod keymap;
+pub mod layout;
 pub mod leader;
 pub mod state;
