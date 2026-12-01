@@ -21,3 +21,8 @@
   font-weight: bold;
   color: #e5b567;
 }
+
+/* Click-through mode: let the compositor show what's under the window. */
+window.background.click-through {
+  background-color: transparent;
+}

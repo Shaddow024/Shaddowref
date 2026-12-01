@@ -99,6 +99,15 @@ impl CanvasWidget {
         self.imp().crop.replace(session)
     }
 
+    pub fn is_click_through(&self) -> bool {
+        self.imp().click_through.get()
+    }
+
+    pub fn set_click_through(&self, on: bool) {
+        self.imp().click_through.set(on);
+        self.queue_draw();
+    }
+
     /// Update the space-menu state: shows/hides the panel and the grab cursor.
     pub fn set_leader(&self, leader: Leader) {
         let old = self.imp().leader.replace(leader);

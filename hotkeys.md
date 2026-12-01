@@ -55,17 +55,18 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 
 ## Click-through
 
-`space t` toggles click-through mode: the window stops receiving mouse and touchpad input, so clicks
-go to the windows below (for tracing over a reference). The canvas is dimmed while it is on. The keyboard
-still works while the window has focus, but since clicking no longer focuses it, turn the mode off from
-anywhere with
+Click-through turns Shaddowref into a see-through overlay for tracing: the background disappears, the images
+are drawn at `canvas.click_through_opacity` (default 50%), and **all mouse input passes to the window below**.
+A hint in the top-left corner shows that the mode is on.
 
-```sh
-shaddowref --click-through
-```
+**On niri this only makes sense for a floating window on top of another window.** Tiled windows never
+overlap, so there's nothing underneath to click. Make Shaddowref floating (`Mod+V` toggles floating by
+default, or use the window rule in `data/niri-example.kdl`), put it over the app you're tracing in, then:
 
-which toggles it in the running instance (bind it to a key in niri, see `data/niri-example.kdl`).
-It exits with status 1 if Shaddowref isn't running.
+- `space t` (while Shaddowref has keyboard focus) turns it on and off.
+- `shaddowref --click-through` toggles it in the running instance from anywhere. You'll need this to turn
+  it off, because you can't click the window to focus it any more. Bind it to a key in niri (see
+  `data/niri-example.kdl`). It exits with status 1 if Shaddowref isn't running.
 
 ## Selection & editing
 

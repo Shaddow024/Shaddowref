@@ -64,6 +64,8 @@ pub struct CanvasConfig {
     pub background: Color,
     pub zoom_speed: f64,
     pub smooth_scaling: bool,
+    /// Image opacity in click-through mode (the background is hidden there).
+    pub click_through_opacity: f64,
 }
 
 impl Default for CanvasConfig {
@@ -72,6 +74,7 @@ impl Default for CanvasConfig {
             background: Color::rgb(0x1e, 0x1e, 0x1e),
             zoom_speed: 1.15,
             smooth_scaling: true,
+            click_through_opacity: 0.5,
         }
     }
 }
@@ -202,6 +205,12 @@ impl Config {
         if !(z > 1.0 && z <= 4.0) {
             return Err(ConfigError::Invalid(format!(
                 "canvas.zoom_speed must be > 1.0 and <= 4.0, got {z}"
+            )));
+        }
+        let o = self.canvas.click_through_opacity;
+        if !(0.05..=1.0).contains(&o) {
+            return Err(ConfigError::Invalid(format!(
+                "canvas.click_through_opacity must be between 0.05 and 1.0, got {o}"
             )));
         }
         Ok(())
@@ -360,6 +369,20 @@ mod tests {
             Some(PathBuf::from("/home/u/Boards"))
         );
         assert_eq!(Config::default().boards.default_folder, None);
+    }
+
+    #[test]
+    fn click_through_opacity_default_and_range() {
+        assert_eq!(Config::default().canvas.click_through_opacity, 0.5);
+        let ok = Config::from_toml_str("[canvas]\nclick_through_opacity = 0.3\n").unwrap();
+        assert_eq!(ok.canvas.click_through_opacity, 0.3);
+        for v in ["0.0", "0.01", "1.5", "nan"] {
+            let s = format!("[canvas]\nclick_through_opacity = {v}\n");
+            assert!(
+                matches!(Config::from_toml_str(&s), Err(ConfigError::Invalid(_))),
+                "click_through_opacity = {v} should be rejected"
+            );
+        }
     }
 
     #[test]

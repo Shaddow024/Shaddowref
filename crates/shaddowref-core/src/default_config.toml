@@ -10,6 +10,9 @@ background = "#1e1e1e"
 zoom_speed = 1.15
 # Smooth (trilinear) filtering when images are scaled. false = nearest neighbour (pixel art).
 smooth_scaling = true
+# Click-through mode (Space t): the window becomes see-through and ignores the mouse.
+# Opacity of the images while it's on (0.05 to 1.0); the background is hidden.
+click_through_opacity = 0.5
 
 [import]
 download_timeout_secs = 15
