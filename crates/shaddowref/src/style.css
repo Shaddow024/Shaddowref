@@ -114,12 +114,6 @@
   font-weight: bold;
 }
 
-/* Info bar hint during drags and tools. */
-.info-bar .drag-hint {
-  color: @accent_text;
-  font-weight: bold;
-}
-
 /* Note controls in the info bar. */
 .text-controls .text-control {
   min-width: 22px;
@@ -206,8 +200,7 @@ popover.help-overlay .key {
   border-radius: 4px;
 }
 
-/* ---- Modal hints (info bar, right side): key caps + short verbs, see info_bar.rs ----
- * Neutral colours on purpose; to be re-themed with the accent colour later. */
+/* ---- Modal hints (info bar, right side): key caps + short verbs, see info_bar.rs ---- */
 .info-bar .modal-hint {
   margin: 0 4px;
 }
@@ -215,9 +208,9 @@ popover.help-overlay .key {
 .info-bar .modal-hint .keycap {
   font-family: monospace;
   font-size: 0.85em;
-  color: #e8e8e8;
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: @text_strong;
+  background-color: @raised;
+  border: 1px solid @border;
   border-bottom-width: 2px;
   border-radius: 4px;
   padding: 0 5px;
@@ -225,5 +218,5 @@ popover.help-overlay .key {
 }
 
 .info-bar .modal-hint .hint-verb {
-  color: rgba(216, 216, 216, 0.75);
+  color: @text_dim;
 }

@@ -71,3 +71,25 @@ pub fn apply(theme: &ThemeConfig) {
         provider.load_from_string(&stylesheet(&palette));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every colour in `style.css` comes from the palette (`@accent`, `@surface`, …), so one
+    /// accent in the config re-themes the whole UI.
+    #[test]
+    fn style_css_has_no_literal_colours() {
+        let css = include_str!("style.css");
+        for (n, line) in css.lines().enumerate() {
+            let code = line.split("/*").next().unwrap_or(line);
+            let hex = code.split('#').skip(1).any(|rest| {
+                let digits = rest.chars().take_while(|c| c.is_ascii_hexdigit()).count();
+                matches!(digits, 3 | 4 | 6 | 8)
+            });
+            assert!(
+                !hex && !code.contains("rgb(") && !code.contains("rgba("),
+                "style.css:{}: literal colour: {line}",
+                n + 1
+            );
+        }
+    }
+}
