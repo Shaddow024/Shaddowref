@@ -82,9 +82,10 @@ impl CanvasWidget {
         if still_valid {
             Some(session)
         } else {
+            // Whatever changed the item (undo, document replace, …) already queued a redraw;
+            // don't queue one here, this is also called from `snapshot`.
             tracing::debug!("crop target changed; leaving crop mode");
             imp.crop.replace(None);
-            self.queue_draw();
             None
         }
     }

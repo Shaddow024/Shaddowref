@@ -109,7 +109,14 @@ pub fn allows_action(action: Action) -> bool {
     action.is_scalable()
         || matches!(
             action,
-            Action::ZoomReset | Action::FrameAll | Action::FrameSelection
+            Action::ZoomReset
+                | Action::FrameAll
+                | Action::FrameSelection
+                // Undo/redo change the item, which ends crop mode (see `crop_session`).
+                | Action::Undo
+                | Action::Redo
+                | Action::SaveBoard
+                | Action::SaveBoardAs
         )
 }
 

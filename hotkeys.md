@@ -94,6 +94,10 @@ Every board change (add, move, scale, delete, reorder) is one undo step; a whole
 
 Each adjustment is one undo step and is saved in the board file.
 
+In crop mode the whole image is shown dimmed around the crop frame: drag a corner or edge handle to resize the
+frame, drag inside it to move it. `Enter` (or clicking outside the image) applies, `Escape` cancels. Only navigation
+(pan/zoom/frame), undo/redo and save work while cropping.
+
 ## Files
 
 | Keys | Action | Action id |
