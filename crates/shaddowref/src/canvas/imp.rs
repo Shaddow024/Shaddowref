@@ -144,6 +144,7 @@ impl ObjectImpl for CanvasWidget {
         obj.set_overflow(gtk::Overflow::Hidden);
         super::input::install(&obj);
         crate::import::dnd::install(&obj);
+        crate::features::drag_out::install(&obj);
 
         let menu = super::leader_menu::build(self.keymap.borrow().leader_entries());
         menu.set_parent(&*obj);

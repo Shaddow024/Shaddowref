@@ -19,6 +19,8 @@ compositor (it runs on other Wayland compositors too).
   plus **arrows**.
 - **Auto-arrange** the selection, all images, or the contents of a frame.
 - **Export** the board as PNG.
+- **Copy and drag out**: `Ctrl+C` copies the selection (a single image as its original file),
+  and `Alt`+drag takes an image out of the board into a browser, image editor or file manager.
 - **Board files** (`.shref`) hold the original images, so a board is a single portable file.
   Unsaved work is autosaved to a recovery file and offered for restore on the next start.
 - **Scripting and AI access** through a local control socket and an MCP server.
@@ -68,6 +70,7 @@ Shaddowref is single-instance: running it again while it's open adds the given i
 | See everything | `v` (`Shift+v` fits the selection) |
 | Select | Click, `Shift`+click, or drag on empty canvas |
 | Move / scale | Drag an element / drag a corner handle |
+| Copy / drag out | `Ctrl+C` / `Alt`+drag an image into another app |
 | Undo / redo | `u` / `Shift+u` (or `Ctrl+Z` / `Ctrl+Shift+Z`) |
 | Save | `Ctrl+S` |
 | All hotkeys | `?` or `F1` |
