@@ -116,6 +116,13 @@ Resizing a note with its corner handles changes its text box (the text re-wraps)
 |---|---|---|
 | `question`, `F1` (or the `?` button in the info bar) | Show all hotkeys | `show-help` |
 
+## Info bar
+
+The slim bar above the canvas shows the board's file name (`*` = unsaved changes) and what is selected:
+the element count plus chips for image state (flipped, grayscale, cropped, rotated; a dashed chip with
+"(some)" means only part of the selection has it). With notes selected it holds the note text controls.
+The `?` button on the right opens the hotkey overview (same as `?`/`F1`); `Escape`, `?`, `F1` or a click closes it.
+
 ## Files
 
 | Keys | Action | Action id |

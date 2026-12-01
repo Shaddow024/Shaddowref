@@ -26,3 +26,92 @@
 window.background.click-through {
   background-color: transparent;
 }
+
+/* Info bar above the canvas. */
+.info-bar {
+  background-color: #161617;
+  color: #d8d8d8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 0.9em;
+}
+
+.info-bar separator {
+  background-color: rgba(255, 255, 255, 0.15);
+  margin: 7px 2px;
+  min-width: 1px;
+}
+
+.info-bar .file-name {
+  color: #ffffff;
+}
+
+.info-bar .dim {
+  color: rgba(216, 216, 216, 0.45);
+}
+
+.info-bar .chip {
+  color: #e5b567;
+  background-color: rgba(229, 181, 103, 0.14);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.9em;
+}
+
+.info-bar .chip.partial {
+  color: rgba(229, 181, 103, 0.6);
+  background-color: transparent;
+  border: 1px dashed rgba(229, 181, 103, 0.35);
+}
+
+.info-bar .help-button {
+  min-height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  margin: 3px 0;
+  color: #e5b567;
+  font-weight: bold;
+}
+
+/* Help overlay (a popover covering the window, see features/help.rs). */
+popover.help-overlay > contents {
+  background-color: rgba(28, 28, 30, 0.95);
+  color: #d8d8d8;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+}
+
+popover.help-overlay scrolledwindow,
+popover.help-overlay flowbox,
+popover.help-overlay flowboxchild {
+  background: none;
+  padding: 0;
+}
+
+popover.help-overlay .title {
+  font-weight: bold;
+  font-size: 1.3em;
+  color: #ffffff;
+}
+
+popover.help-overlay .hint {
+  color: rgba(216, 216, 216, 0.6);
+}
+
+popover.help-overlay .heading {
+  font-weight: bold;
+  color: #ffffff;
+  margin-bottom: 2px;
+}
+
+popover.help-overlay .key {
+  font-family: monospace;
+  font-weight: bold;
+  color: #e5b567;
+  background-color: rgba(229, 181, 103, 0.12);
+  border-radius: 4px;
+  padding: 0 5px;
+}
