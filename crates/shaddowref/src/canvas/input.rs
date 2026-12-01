@@ -4,17 +4,20 @@
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
 //! - Left: select / move / scale (corner handles) / rubber band; see `Drag`
 //! - Middle-drag, or Space + left-drag: pan
+//! - Crop mode (`features::crop`): left drags the crop frame; Enter/Escape apply/cancel
 //! - Space tap: Helix-style space menu (`shaddowref_core::leader`)
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
+use crate::features::crop;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use shaddowref_core::board::ItemId;
+use shaddowref_core::crop::CropHandle;
 use shaddowref_core::edit::{Corner, Preview, commit_drag, corner_at, scale_factor_for_drag};
 use shaddowref_core::geometry::{Rect, Vec2};
-use shaddowref_core::keymap::{KeyCombo, Modifiers, Step};
+use shaddowref_core::keymap::{Action, KeyCombo, Modifiers, Step};
 use shaddowref_core::leader::Outcome;
 
 /// Zoom sensitivity for smooth (touchpad) Ctrl+scroll, per scrolled pixel.
@@ -94,6 +97,11 @@ pub enum Drag {
         start: Vec2,
         base: Vec<ItemId>,
     },
+    /// Crop mode: dragging `handle` of the crop frame, which was `start` (world) at the press.
+    Crop {
+        handle: CropHandle,
+        start: Rect,
+    },
 }
 
 /// What a press on an image does if it is released without moving.
@@ -122,6 +130,10 @@ impl CanvasWidget {
     /// Resize cursor over handles, default elsewhere. Only while idle.
     fn update_hover_cursor(&self, p: Vec2) {
         if !matches!(*self.imp().drag.borrow(), Drag::None) || self.imp().leader.get().is_held() {
+            return;
+        }
+        if crop::active(self) {
+            self.set_cursor_from_name(crop::hover_cursor(self, p));
             return;
         }
         let cursor = self.handle_at(p).map(|c| match c {
@@ -200,6 +212,10 @@ fn install_drag(canvas: &CanvasWidget) {
         let tool = match g.current_button() {
             gdk::BUTTON_MIDDLE => Drag::Pan,
             gdk::BUTTON_PRIMARY if space_held => Drag::Pan,
+            gdk::BUTTON_PRIMARY if crop::active(&c) => match crop::press(&c, Vec2::new(x, y)) {
+                Some((handle, start)) => Drag::Crop { handle, start },
+                None => Drag::None,
+            },
             gdk::BUTTON_PRIMARY => c.begin_primary(Vec2::new(x, y), shift),
             _ => Drag::None,
         };
@@ -262,6 +278,10 @@ fn install_drag(canvas: &CanvasWidget) {
                 imp.preview.set(Some(Preview::Scale { anchor, factor }));
                 c.queue_draw();
             }
+            Drag::Crop {
+                handle,
+                start: frame,
+            } => crop::drag_to(&c, handle, frame, offset),
             Drag::Rubber {
                 start: world_start,
                 base,
@@ -305,7 +325,7 @@ fn install_drag(canvas: &CanvasWidget) {
                 }
             }
             Drag::Rubber { .. } => imp.rubber.set(None),
-            Drag::Pan | Drag::None | Drag::Move { .. } => {}
+            Drag::Pan | Drag::None | Drag::Move { .. } | Drag::Crop { .. } => {}
         }
         imp.preview.set(None);
         imp.preview_on_top.set(false);
@@ -327,7 +347,9 @@ fn install_drag(canvas: &CanvasWidget) {
     drag.connect_cancel(move |_, _| {
         let Some(c) = w.upgrade() else { return };
         let imp = c.imp();
-        imp.drag.replace(Drag::None);
+        if let Drag::Crop { start, .. } = imp.drag.replace(Drag::None) {
+            crop::set_frame(&c, start);
+        }
         imp.preview.set(None);
         imp.preview_on_top.set(false);
         imp.rubber.set(None);
@@ -382,6 +404,18 @@ fn key_combo(ctrl: &gtk::EventControllerKey, key: gdk::Key, state: gdk::Modifier
     KeyCombo::new(mods, &name)
 }
 
+/// Run a keyboard action, unless crop mode is active and it isn't a navigation action.
+fn run_key_action(c: &CanvasWidget, action: Action, step: Step) {
+    if crop::active(c) && !crop::allows_action(action) {
+        tracing::debug!(
+            ?action,
+            "ignored in crop mode (Enter applies, Escape cancels)"
+        );
+        return;
+    }
+    c.run_action(action, step);
+}
+
 fn install_keys(canvas: &CanvasWidget) {
     let keys = gtk::EventControllerKey::new();
     let w = canvas.downgrade();
@@ -391,6 +425,19 @@ fn install_keys(canvas: &CanvasWidget) {
         };
         let combo = key_combo(ctrl, key, state);
         let mut leader = c.imp().leader.get();
+        if !leader.is_open() && crop::active(&c) {
+            match key {
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                    crop::apply(&c);
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Escape => {
+                    crop::cancel(&c);
+                    return glib::Propagation::Stop;
+                }
+                _ => {}
+            }
+        }
         let outcome = if key == gdk::Key::space && combo.mods == Modifiers::default() {
             leader.space_pressed()
         } else {
@@ -401,7 +448,7 @@ fn install_keys(canvas: &CanvasWidget) {
         match outcome {
             Outcome::Run(action) => {
                 tracing::trace!(?combo, ?action, "space menu action");
-                c.run_action(action, Step::Normal);
+                run_key_action(&c, action, Step::Normal);
                 glib::Propagation::Stop
             }
             Outcome::Consumed => glib::Propagation::Stop,
@@ -410,7 +457,7 @@ fn install_keys(canvas: &CanvasWidget) {
                 match resolved {
                     Some((action, step)) => {
                         tracing::trace!(?combo, ?action, ?step, "key action");
-                        c.run_action(action, step);
+                        run_key_action(&c, action, step);
                         glib::Propagation::Stop
                     }
                     None => {

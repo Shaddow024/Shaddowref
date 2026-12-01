@@ -59,6 +59,9 @@ pub struct CanvasWidget {
     pub preview_on_top: Cell<bool>,
     /// Rubber-band rectangle in world coordinates while selecting.
     pub rubber: Cell<Option<Rect>>,
+    /// Interactive crop mode (`features::crop`). Read it through `CanvasWidget::crop_session`,
+    /// which drops a session whose image changed.
+    pub crop: RefCell<Option<crate::features::crop::CropSession>>,
     pub camera: RefCell<Camera>,
     pub textures: RefCell<HashMap<AssetId, gdk::Texture>>,
     /// Original bytes of every image ever added this session (needed to save boards; kept for undo).
@@ -166,6 +169,9 @@ impl WidgetImpl for CanvasWidget {
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
         let obj = self.obj();
         let viewport = obj.viewport();
+        // Crop mode: its image is drawn last (uncropped, with the crop overlay) and the
+        // selection is hidden.
+        let crop = obj.crop_session();
         let config = self.config.borrow();
 
         snapshot.append_color(
@@ -210,6 +216,9 @@ impl WidgetImpl for CanvasWidget {
                     .filter(|i| on_top && drag_ids.contains(&i.id)),
             );
         for item in draw_order {
+            if crop.as_ref().is_some_and(|s| s.id == item.id) {
+                continue;
+            }
             let shown_item = match preview {
                 Some(p) if drag_ids.contains(&item.id) => p.apply_to(item),
                 _ => item.clone(),
@@ -226,11 +235,21 @@ impl WidgetImpl for CanvasWidget {
             );
         }
 
+        if let Some(session) = &crop {
+            crate::features::crop::draw(
+                snapshot,
+                session,
+                textures.get(&session.full.asset),
+                &camera,
+                filter,
+            );
+        }
+
         // Selection: per-item outlines, then the group box with corner handles.
         let selected: Vec<Rect> = board
             .items()
             .iter()
-            .filter(|i| selection.contains(&i.id))
+            .filter(|i| crop.is_none() && selection.contains(&i.id))
             .map(|i| to_screen(shown(i)))
             .collect();
         for r in &selected {

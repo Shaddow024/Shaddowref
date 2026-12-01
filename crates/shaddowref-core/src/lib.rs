@@ -3,6 +3,7 @@
 pub mod board;
 pub mod camera;
 pub mod config;
+pub mod crop;
 pub mod edit;
 pub mod format;
 pub mod geometry;
