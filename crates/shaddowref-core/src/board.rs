@@ -167,6 +167,13 @@ pub struct ImageData {
     /// Rotation, flips, crop and colour. Absent in older files (= defaults).
     #[serde(default)]
     pub look: Look,
+    /// The file name the image had when it was added (e.g. `forest.jpg`), if known.
+    /// See `image_name`. Absent in older files and for pasted image data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// When the image was added to the board, in Unix seconds (UTC). Absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<i64>,
 }
 
 /// A text note: text laid out in a box. Resizing the note changes the box (the text
@@ -255,6 +262,7 @@ impl ImageData {
             && positive(self.size.y)
             && positive(self.scale)
             && self.look.is_valid()
+            && self.name.as_deref().is_none_or(crate::image_name::is_valid)
     }
 
     /// Size of the cropped image at its scale, before rotation (its "local" size).
@@ -286,6 +294,8 @@ impl Item {
                 size,
                 scale: 1.0,
                 look: Look::default(),
+                name: None,
+                added: None,
             }),
         }
     }
@@ -1018,6 +1028,8 @@ mod tests {
                 size: Vec2::new(size.0, size.1),
                 scale: 1.0,
                 look: Default::default(),
+                name: None,
+                added: None,
             }),
         }
     }
@@ -1590,6 +1602,43 @@ mod tests {
         let minimal = r#"{"id":3,"position":{"x":0.0,"y":0.0},"type":"arrow","from":{"x":0.0,"y":0.0},"to":{"x":1.0,"y":1.0}}"#;
         let it: Item = serde_json::from_str(minimal).unwrap();
         assert_eq!(it.as_arrow().unwrap().width, ArrowData::default_width());
+    }
+
+    #[test]
+    fn image_name_and_added_time_round_trip_and_are_optional() {
+        let mut it = Item::image(
+            ItemId(1),
+            AssetId::from_bytes(b"n"),
+            Vec2::ZERO,
+            Vec2::new(4.0, 3.0),
+        );
+        // Absent fields aren't written at all (older apps read the file unchanged).
+        let json = serde_json::to_value(&it).unwrap();
+        assert!(json.get("name").is_none() && json.get("added").is_none());
+
+        let img = it.as_image_mut().unwrap();
+        img.name = Some("forest.jpg".into());
+        img.added = Some(1_764_590_400);
+        let json = serde_json::to_value(&it).unwrap();
+        assert_eq!(json["name"], "forest.jpg");
+        assert_eq!(json["added"], 1_764_590_400);
+        let back: Item = serde_json::from_value(json).unwrap();
+        assert_eq!(back, it);
+        assert!(it.is_valid());
+    }
+
+    #[test]
+    fn an_image_with_a_bad_name_is_invalid() {
+        let mut it = Item::image(
+            ItemId(1),
+            AssetId::from_bytes(b"n"),
+            Vec2::ZERO,
+            Vec2::new(4.0, 3.0),
+        );
+        it.as_image_mut().unwrap().name = Some("../etc/passwd".into());
+        assert!(!it.is_valid());
+        it.as_image_mut().unwrap().name = Some(String::new());
+        assert!(!it.is_valid());
     }
 
     #[test]

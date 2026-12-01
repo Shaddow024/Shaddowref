@@ -189,6 +189,8 @@ mod tests {
                 size: Vec2::new(100.0, 50.0),
                 scale,
                 look: Default::default(),
+                name: None,
+                added: None,
             }),
         }
     }

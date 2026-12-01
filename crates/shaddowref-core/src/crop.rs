@@ -316,6 +316,8 @@ mod tests {
                     crop,
                     grayscale: false,
                 },
+                name: None,
+                added: None,
             }),
         }
     }

@@ -11,6 +11,7 @@ pub mod frames;
 pub mod geometry;
 pub mod grid;
 pub mod history;
+pub mod image_name;
 pub mod keymap;
 pub mod layout;
 pub mod leader;
