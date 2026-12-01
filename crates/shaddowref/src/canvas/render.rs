@@ -30,6 +30,8 @@ pub fn draw_item(
             draw_image(snapshot, item, textures.get(&img.asset), camera, filter)
         }
         ItemKind::Note(_) => crate::features::notes::draw(snapshot, item, camera),
+        ItemKind::Frame(_) => crate::features::frames::draw(snapshot, item, camera),
+        ItemKind::Arrow(_) => crate::features::arrows::draw(snapshot, item, camera),
     }
 }
 

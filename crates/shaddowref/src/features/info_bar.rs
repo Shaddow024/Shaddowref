@@ -179,6 +179,15 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         SelectionSummary::Notes { count, .. } => {
             parts.selection.set_text(&plural(count, "Note", "notes"));
         }
+        SelectionSummary::Frames { count, title } => {
+            parts.selection.set_text(&plural(count, "Frame", "frames"));
+            if let Some(title) = title.filter(|t| !t.is_empty()) {
+                add_chip(&parts.chips, &format!("“{title}”"), false);
+            }
+        }
+        SelectionSummary::Arrows { count } => {
+            parts.selection.set_text(&plural(count, "Arrow", "arrows"));
+        }
         SelectionSummary::Mixed { count, .. } => {
             parts.selection.set_text(&format!("{count} elements"));
         }

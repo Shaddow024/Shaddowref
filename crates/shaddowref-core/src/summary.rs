@@ -47,6 +47,14 @@ pub enum SelectionSummary {
         bold: Tri,
         underline: Tri,
     },
+    Frames {
+        count: usize,
+        /// The title, if exactly one frame is selected.
+        title: Option<String>,
+    },
+    Arrows {
+        count: usize,
+    },
     /// Different element types selected.
     Mixed {
         count: usize,
@@ -85,6 +93,13 @@ pub fn summarize(items: &[&Item]) -> SelectionSummary {
                     .then_some(u16::from(turns) * 90),
             }
         }
+        ElementType::Frame => SelectionSummary::Frames {
+            count,
+            title: (count == 1)
+                .then(|| first.as_frame().map(|f| f.title.clone()))
+                .flatten(),
+        },
+        ElementType::Arrow => SelectionSummary::Arrows { count },
         ElementType::Note => {
             let notes: Vec<_> = items.iter().filter_map(|i| i.as_note()).collect();
             let size = notes[0].font_size;
@@ -176,6 +191,37 @@ mod tests {
             panic!()
         };
         assert_eq!(font_size, None);
+    }
+
+    #[test]
+    fn frames_and_arrows() {
+        use crate::geometry::Rect;
+        let f = Item::frame(
+            ItemId(0),
+            Rect::from_origin_size(Vec2::ZERO, Vec2::new(5.0, 5.0)),
+            "Ships",
+        );
+        let g = Item::frame(
+            ItemId(1),
+            Rect::from_origin_size(Vec2::ZERO, Vec2::new(5.0, 5.0)),
+            "Other",
+        );
+        assert_eq!(
+            summarize(&[&f]),
+            SelectionSummary::Frames {
+                count: 1,
+                title: Some("Ships".into())
+            }
+        );
+        assert_eq!(
+            summarize(&[&f, &g]),
+            SelectionSummary::Frames {
+                count: 2,
+                title: None
+            }
+        );
+        let a = Item::arrow(ItemId(2), Vec2::ZERO, Vec2::new(1.0, 1.0));
+        assert_eq!(summarize(&[&a]), SelectionSummary::Arrows { count: 1 });
     }
 
     #[test]

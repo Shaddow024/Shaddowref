@@ -156,7 +156,8 @@ impl CanvasWidget {
             };
         }
         let world = self.screen_to_world(p);
-        let hit = self.imp().board.borrow().hit_test(world);
+        let tolerance = self.hit_tolerance();
+        let hit = self.imp().board.borrow().hit_test(world, tolerance);
         match hit {
             // Shift on a selected image: a click deselects it, a drag moves without raising.
             Some(id) if shift && self.is_selected(id) => Drag::Move {
@@ -380,7 +381,8 @@ fn install_drag(canvas: &CanvasWidget) {
             return;
         }
         let world = c.screen_to_world(Vec2::new(x, y));
-        let hit = c.imp().board.borrow().hit_test(world);
+        let tolerance = c.hit_tolerance();
+        let hit = c.imp().board.borrow().hit_test(world, tolerance);
         if let Some(id) = hit.filter(|&id| c.item(id).is_some_and(|it| it.as_note().is_some())) {
             c.set_selection(vec![id]);
             notes::edit_item(&c, id);

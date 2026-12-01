@@ -130,6 +130,8 @@ pub enum Action {
     ToggleBold,
     ToggleUnderline,
     ShowHelp,
+    AddFrame,
+    ArrowTool,
 }
 
 impl Action {
@@ -172,6 +174,8 @@ impl Action {
         Action::ToggleBold,
         Action::ToggleUnderline,
         Action::ShowHelp,
+        Action::AddFrame,
+        Action::ArrowTool,
     ];
 
     /// Help-overlay groups, in display order.
@@ -180,6 +184,7 @@ impl Action {
         "Selection & editing",
         "Images",
         "Notes",
+        "Frames & arrows",
         "Files & import",
         "View",
     ];
@@ -200,6 +205,7 @@ impl Action {
             | CropImage
             | ResetCrop => "Images",
             AddNote | EditNote | ToggleBold | ToggleUnderline => "Notes",
+            AddFrame | ArrowTool => "Frames & arrows",
             NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng | Paste
             | ImportImages => "Files & import",
             ToggleClickThrough | ShowHelp => "View",
@@ -243,10 +249,12 @@ impl Action {
             Action::ExportPng => "Export as PNG…",
             Action::ToggleClickThrough => "Toggle click-through",
             Action::AddNote => "Add a text note",
-            Action::EditNote => "Edit the selected note",
+            Action::EditNote => "Edit note text / frame title",
             Action::ToggleBold => "Toggle bold (notes)",
             Action::ToggleUnderline => "Toggle underline (notes)",
             Action::ShowHelp => "Show all hotkeys",
+            Action::AddFrame => "Frame around the selection (or a new frame)",
+            Action::ArrowTool => "Draw an arrow (drag)",
         }
     }
 
@@ -332,6 +340,8 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("ctrl+u", Action::ToggleUnderline),
     ("question", Action::ShowHelp),
     ("F1", Action::ShowHelp),
+    ("b", Action::AddFrame),
+    ("a", Action::ArrowTool),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
@@ -688,6 +698,8 @@ mod tests {
             "toggle-bold",
             "toggle-underline",
             "show-help",
+            "add-frame",
+            "arrow-tool",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -749,6 +761,14 @@ mod tests {
         );
         assert_eq!(resolve("question"), Some((Action::ShowHelp, Step::Normal)));
         assert_eq!(resolve("F1"), Some((Action::ShowHelp, Step::Normal)));
+    }
+
+    #[test]
+    fn frame_and_arrow_bindings() {
+        assert_eq!(resolve("b"), Some((Action::AddFrame, Step::Normal)));
+        assert_eq!(resolve("a"), Some((Action::ArrowTool, Step::Normal)));
+        assert_eq!(Action::AddFrame.category(), "Frames & arrows");
+        assert_eq!(Action::ArrowTool.category(), "Frames & arrows");
     }
 
     #[test]

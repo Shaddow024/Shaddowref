@@ -3,6 +3,7 @@
 //!
 //! Invariant: all mutation goes through [`Board::apply`].
 
+use crate::config::Color;
 use crate::geometry::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,8 @@ pub struct Item {
 pub enum ItemKind {
     Image(ImageData),
     Note(NoteData),
+    Frame(FrameData),
+    Arrow(ArrowData),
 }
 
 /// What kind of element an item is (for summaries and type checks).
@@ -57,6 +60,48 @@ pub enum ItemKind {
 pub enum ElementType {
     Image,
     Note,
+    Frame,
+    Arrow,
+}
+
+/// A titled rectangle that groups an area of the board. Drawn behind other elements;
+/// moving it moves the elements inside it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrameData {
+    pub size: Vec2,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "FrameData::default_color")]
+    pub color: Color,
+}
+
+impl FrameData {
+    pub fn default_color() -> Color {
+        Color::rgb(0x8a, 0x8a, 0x8a)
+    }
+}
+
+/// A straight arrow from `from` to `to` (head at `to`). Both points are offsets from the
+/// item's `position`, which is the top-left of the arrow's bounding box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArrowData {
+    pub from: Vec2,
+    pub to: Vec2,
+    #[serde(default = "ArrowData::default_color")]
+    pub color: Color,
+    /// Line width in world units.
+    #[serde(default = "ArrowData::default_width")]
+    pub width: f64,
+}
+
+impl ArrowData {
+    pub fn default_color() -> Color {
+        Color::rgb(0xe5, 0xb5, 0x67)
+    }
+
+    pub fn default_width() -> f64 {
+        4.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,10 +238,117 @@ impl Item {
         }
     }
 
+    /// A frame covering `rect` (world coordinates) with a title.
+    pub fn frame(id: ItemId, rect: Rect, title: impl Into<String>) -> Item {
+        Item {
+            id,
+            position: rect.min,
+            kind: ItemKind::Frame(FrameData {
+                size: rect.size(),
+                title: title.into(),
+                color: FrameData::default_color(),
+            }),
+        }
+    }
+
+    /// An arrow between two world points (head at `to`). Its position is the top-left of
+    /// the two points' bounding box.
+    pub fn arrow(id: ItemId, from: Vec2, to: Vec2) -> Item {
+        let min = Vec2::new(from.x.min(to.x), from.y.min(to.y));
+        Item {
+            id,
+            position: min,
+            kind: ItemKind::Arrow(ArrowData {
+                from: from - min,
+                to: to - min,
+                color: ArrowData::default_color(),
+                width: ArrowData::default_width(),
+            }),
+        }
+    }
+
+    /// World endpoints of an arrow item.
+    pub fn arrow_points(&self) -> Option<(Vec2, Vec2)> {
+        self.as_arrow()
+            .map(|a| (self.position + a.from, self.position + a.to))
+    }
+
     pub fn element_type(&self) -> ElementType {
         match self.kind {
             ItemKind::Image(_) => ElementType::Image,
             ItemKind::Note(_) => ElementType::Note,
+            ItemKind::Frame(_) => ElementType::Frame,
+            ItemKind::Arrow(_) => ElementType::Arrow,
+        }
+    }
+
+    pub fn as_frame(&self) -> Option<&FrameData> {
+        match &self.kind {
+            ItemKind::Frame(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_frame_mut(&mut self) -> Option<&mut FrameData> {
+        match &mut self.kind {
+            ItemKind::Frame(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_arrow(&self) -> Option<&ArrowData> {
+        match &self.kind {
+            ItemKind::Arrow(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn as_arrow_mut(&mut self) -> Option<&mut ArrowData> {
+        match &mut self.kind {
+            ItemKind::Arrow(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Whether world point `p` hits this element. `tolerance` is a world distance (a few
+    /// screen pixels at the current zoom). Images and notes are hit anywhere inside; frames
+    /// only on their border or the title strip above it (so clicks inside reach their
+    /// contents); arrows along their line.
+    pub fn hit(&self, p: Vec2, tolerance: f64) -> bool {
+        let b = self.bounds();
+        match &self.kind {
+            ItemKind::Image(_) | ItemKind::Note(_) => b.contains(p),
+            ItemKind::Frame(_) => {
+                let t = tolerance;
+                let outer = Rect {
+                    min: b.min - Vec2::new(t, t),
+                    max: b.max + Vec2::new(t, t),
+                };
+                let inner = Rect {
+                    min: b.min + Vec2::new(t, t),
+                    max: b.max - Vec2::new(t, t),
+                };
+                let on_border = outer.contains(p)
+                    && !(inner.width() > 0.0 && inner.height() > 0.0 && inner.contains(p));
+                // The title is drawn just above the top edge.
+                let title_strip =
+                    p.x >= b.min.x && p.x <= b.max.x && p.y <= b.min.y && p.y >= b.min.y - 3.0 * t;
+                on_border || title_strip
+            }
+            ItemKind::Arrow(a) => {
+                let (from, to) = (self.position + a.from, self.position + a.to);
+                distance_to_segment(p, from, to) <= tolerance + a.width / 2.0
+            }
+        }
+    }
+
+    /// Whether a rubber band `r` selects this element: images and notes when they touch it,
+    /// frames and arrows only when fully inside it.
+    pub fn selected_by_rect(&self, r: &Rect) -> bool {
+        let b = self.bounds();
+        match self.kind {
+            ItemKind::Image(_) | ItemKind::Note(_) => b.intersects(r),
+            ItemKind::Frame(_) | ItemKind::Arrow(_) => r.contains(b.min) && r.contains(b.max),
         }
     }
 
@@ -240,6 +392,15 @@ impl Item {
             && match &self.kind {
                 ItemKind::Image(d) => d.is_valid(),
                 ItemKind::Note(d) => d.is_valid(),
+                ItemKind::Frame(d) => {
+                    d.size.x.is_finite() && d.size.y.is_finite() && d.size.x > 0.0 && d.size.y > 0.0
+                }
+                ItemKind::Arrow(d) => {
+                    let finite = [d.from.x, d.from.y, d.to.x, d.to.y]
+                        .iter()
+                        .all(|v| v.is_finite());
+                    finite && d.from != d.to && d.width.is_finite() && d.width > 0.0
+                }
             }
     }
 
@@ -248,6 +409,8 @@ impl Item {
         match &self.kind {
             ItemKind::Image(d) => d.display_size(),
             ItemKind::Note(d) => d.size,
+            ItemKind::Frame(d) => d.size,
+            ItemKind::Arrow(d) => Vec2::new((d.to.x - d.from.x).abs(), (d.to.y - d.from.y).abs()),
         }
     }
 
@@ -264,6 +427,11 @@ impl Item {
         match &mut it.kind {
             ItemKind::Image(d) => d.scale *= factor,
             ItemKind::Note(d) => d.size = d.size * factor,
+            ItemKind::Frame(d) => d.size = d.size * factor,
+            ItemKind::Arrow(d) => {
+                d.from = d.from * factor;
+                d.to = d.to * factor;
+            }
         }
         it
     }
@@ -273,10 +441,24 @@ impl Item {
     pub fn can_be_replaced_by(&self, other: &Item) -> bool {
         match (&self.kind, &other.kind) {
             (ItemKind::Image(a), ItemKind::Image(b)) => a.asset == b.asset && a.size == b.size,
-            (ItemKind::Note(_), ItemKind::Note(_)) => true,
+            (ItemKind::Note(_), ItemKind::Note(_))
+            | (ItemKind::Frame(_), ItemKind::Frame(_))
+            | (ItemKind::Arrow(_), ItemKind::Arrow(_)) => true,
             _ => false,
         }
     }
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    let t = if len2 > 0.0 {
+        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + ab * t)).length()
 }
 
 /// New position of one item, used by [`Command::SetGeometry`].
@@ -532,20 +714,38 @@ impl Board {
             .collect()
     }
 
-    /// Topmost item containing world point `p`.
-    pub fn hit_test(&self, p: Vec2) -> Option<ItemId> {
+    /// Topmost item hit at world point `p` (see [`Item::hit`]).
+    pub fn hit_test(&self, p: Vec2, tolerance: f64) -> Option<ItemId> {
         self.items
             .iter()
             .rev()
-            .find(|i| i.bounds().contains(p))
+            .find(|i| i.hit(p, tolerance))
             .map(|i| i.id)
     }
 
-    /// Items intersecting `r`, bottom to top.
+    /// Items a rubber band `r` selects (see [`Item::selected_by_rect`]), bottom to top.
     pub fn ids_in_rect(&self, r: &Rect) -> Vec<ItemId> {
         self.items
             .iter()
-            .filter(|i| i.bounds().intersects(r))
+            .filter(|i| i.selected_by_rect(r))
+            .map(|i| i.id)
+            .collect()
+    }
+
+    /// Elements fully inside frame `id` (excluding the frame itself), bottom to top.
+    /// They move along when the frame is dragged. Empty if `id` isn't a frame.
+    pub fn contents_of_frame(&self, id: ItemId) -> Vec<ItemId> {
+        let Some(frame) = self.item(id).filter(|f| f.as_frame().is_some()) else {
+            return Vec::new();
+        };
+        let fb = frame.bounds();
+        self.items
+            .iter()
+            .filter(|i| i.id != id)
+            .filter(|i| {
+                let b = i.bounds();
+                fb.contains(b.min) && fb.contains(b.max)
+            })
             .map(|i| i.id)
             .collect()
     }
@@ -1004,6 +1204,194 @@ mod tests {
         }
     }
 
+    // ---- frames & arrows ----
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect::from_origin_size(Vec2::new(x, y), Vec2::new(w, h))
+    }
+
+    #[test]
+    fn frame_constructor_and_bounds() {
+        let f = Item::frame(ItemId(1), rect(10.0, 20.0, 300.0, 200.0), "Ships");
+        assert_eq!(f.bounds(), rect(10.0, 20.0, 300.0, 200.0));
+        assert_eq!(f.as_frame().unwrap().title, "Ships");
+        assert!(f.is_valid());
+        assert_eq!(f.element_type(), ElementType::Frame);
+    }
+
+    #[test]
+    fn arrow_constructor_normalizes_position_and_keeps_direction() {
+        let a = Item::arrow(ItemId(2), Vec2::new(100.0, 50.0), Vec2::new(40.0, 80.0));
+        assert_eq!(a.position, Vec2::new(40.0, 50.0));
+        assert_eq!(a.bounds(), rect(40.0, 50.0, 60.0, 30.0));
+        assert_eq!(
+            a.arrow_points(),
+            Some((Vec2::new(100.0, 50.0), Vec2::new(40.0, 80.0)))
+        );
+        assert!(a.is_valid());
+        // Moving the item moves both endpoints.
+        let mut moved = a.clone();
+        moved.position += Vec2::new(5.0, 5.0);
+        assert_eq!(
+            moved.arrow_points(),
+            Some((Vec2::new(105.0, 55.0), Vec2::new(45.0, 85.0)))
+        );
+    }
+
+    #[test]
+    fn degenerate_arrow_is_invalid() {
+        let a = Item::arrow(ItemId(2), Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0));
+        assert!(!a.is_valid());
+    }
+
+    #[test]
+    fn resizing_frames_and_arrows() {
+        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 100.0, 50.0), "");
+        assert_eq!(
+            f.resized_about(Vec2::ZERO, 2.0).bounds(),
+            rect(0.0, 0.0, 200.0, 100.0)
+        );
+        let a = Item::arrow(ItemId(2), Vec2::new(0.0, 0.0), Vec2::new(10.0, 20.0));
+        let r = a.resized_about(Vec2::ZERO, 3.0);
+        assert_eq!(r.arrow_points(), Some((Vec2::ZERO, Vec2::new(30.0, 60.0))));
+        assert_eq!(
+            r.as_arrow().unwrap().width,
+            a.as_arrow().unwrap().width,
+            "width unchanged"
+        );
+    }
+
+    #[test]
+    fn frame_is_hit_on_border_and_title_strip_not_inside() {
+        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 100.0, 100.0), "T");
+        let tol = 2.0;
+        assert!(f.hit(Vec2::new(50.0, 1.0), tol), "top edge");
+        assert!(f.hit(Vec2::new(99.0, 50.0), tol), "right edge");
+        assert!(
+            f.hit(Vec2::new(50.0, 101.5), tol),
+            "just outside bottom edge"
+        );
+        assert!(
+            f.hit(Vec2::new(20.0, -4.0), tol),
+            "title strip above the top edge"
+        );
+        assert!(
+            !f.hit(Vec2::new(50.0, 50.0), tol),
+            "inside goes to the contents"
+        );
+        assert!(!f.hit(Vec2::new(50.0, -20.0), tol), "far above");
+        assert!(!f.hit(Vec2::new(150.0, 50.0), tol), "outside");
+    }
+
+    #[test]
+    fn arrow_is_hit_along_its_line_only() {
+        let a = Item::arrow(ItemId(2), Vec2::new(0.0, 0.0), Vec2::new(100.0, 100.0));
+        let tol = 2.0;
+        assert!(a.hit(Vec2::new(50.0, 50.0), tol));
+        assert!(a.hit(Vec2::new(51.0, 49.0), tol), "near the line");
+        assert!(
+            !a.hit(Vec2::new(80.0, 20.0), tol),
+            "inside the bounding box but far from the line"
+        );
+        assert!(!a.hit(Vec2::new(110.0, 110.0), tol), "beyond the head");
+    }
+
+    #[test]
+    fn rubber_band_rules_per_kind() {
+        let img = Item::image(
+            ItemId(0),
+            AssetId::from_bytes(b"x"),
+            Vec2::ZERO,
+            Vec2::new(10.0, 10.0),
+        );
+        let frame = Item::frame(ItemId(1), rect(0.0, 0.0, 100.0, 100.0), "");
+        let arrow = Item::arrow(ItemId(2), Vec2::new(0.0, 0.0), Vec2::new(50.0, 50.0));
+        let partial = rect(5.0, 5.0, 60.0, 60.0);
+        assert!(img.selected_by_rect(&partial), "images: touching is enough");
+        assert!(
+            !frame.selected_by_rect(&partial),
+            "frames: must be fully inside"
+        );
+        assert!(
+            !arrow.selected_by_rect(&rect(10.0, 10.0, 60.0, 60.0)),
+            "arrows: must be fully inside"
+        );
+        let all = rect(-1.0, -1.0, 200.0, 200.0);
+        assert!(frame.selected_by_rect(&all) && arrow.selected_by_rect(&all));
+    }
+
+    #[test]
+    fn hit_test_inside_frame_finds_the_content_or_nothing() {
+        let mut b = Board::new();
+        let frame = Item::frame(b.alloc_id(), rect(0.0, 0.0, 100.0, 100.0), "");
+        let img = Item::image(
+            b.alloc_id(),
+            AssetId::from_bytes(b"x"),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(20.0, 20.0),
+        );
+        let (fid, iid) = (frame.id, img.id);
+        b.apply(Command::AddItem(frame)).unwrap();
+        b.apply(Command::AddItem(img)).unwrap();
+        assert_eq!(b.hit_test(Vec2::new(15.0, 15.0), 1.0), Some(iid));
+        assert_eq!(
+            b.hit_test(Vec2::new(60.0, 60.0), 1.0),
+            None,
+            "empty inside: rubber band, not the frame"
+        );
+        assert_eq!(b.hit_test(Vec2::new(60.0, 0.5), 1.0), Some(fid));
+    }
+
+    #[test]
+    fn contents_of_frame_are_fully_inside_elements() {
+        let mut b = Board::new();
+        let frame = Item::frame(b.alloc_id(), rect(0.0, 0.0, 100.0, 100.0), "");
+        let inside = Item::image(
+            b.alloc_id(),
+            AssetId::from_bytes(b"x"),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(20.0, 20.0),
+        );
+        let across = Item::image(
+            b.alloc_id(),
+            AssetId::from_bytes(b"x"),
+            Vec2::new(90.0, 10.0),
+            Vec2::new(20.0, 20.0),
+        );
+        let arrow = Item::arrow(b.alloc_id(), Vec2::new(5.0, 5.0), Vec2::new(50.0, 50.0));
+        let (fid, iid, aid) = (frame.id, inside.id, arrow.id);
+        for it in [frame, inside, across, arrow] {
+            b.apply(Command::AddItem(it)).unwrap();
+        }
+        assert_eq!(b.contents_of_frame(fid), vec![iid, aid]);
+        assert!(b.contents_of_frame(iid).is_empty(), "not a frame");
+    }
+
+    #[test]
+    fn frames_and_arrows_serialize_with_type_tags() {
+        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 10.0, 10.0), "t");
+        let a = Item::arrow(ItemId(2), Vec2::ZERO, Vec2::new(5.0, 5.0));
+        for it in [f, a] {
+            let json = serde_json::to_value(&it).unwrap();
+            assert!(json.get("type").is_some());
+            let back: Item = serde_json::from_value(json).unwrap();
+            assert_eq!(back, it);
+        }
+        // Color/width/title defaults when absent.
+        let minimal = r#"{"id":3,"position":{"x":0.0,"y":0.0},"type":"arrow","from":{"x":0.0,"y":0.0},"to":{"x":1.0,"y":1.0}}"#;
+        let it: Item = serde_json::from_str(minimal).unwrap();
+        assert_eq!(it.as_arrow().unwrap().width, ArrowData::default_width());
+    }
+
+    #[test]
+    fn kinds_cannot_replace_each_other() {
+        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 10.0, 10.0), "");
+        let mut a = Item::arrow(ItemId(1), Vec2::ZERO, Vec2::new(5.0, 5.0));
+        assert!(!f.can_be_replaced_by(&a));
+        a.position.x += 1.0;
+        assert!(Item::arrow(ItemId(1), Vec2::ZERO, Vec2::new(5.0, 5.0)).can_be_replaced_by(&a));
+    }
+
     // ---- queries ----
 
     #[test]
@@ -1012,9 +1400,9 @@ mod tests {
         let top = item(&mut b, (5.0, 5.0), (10.0, 10.0));
         let top_id = top.id;
         b.apply(Command::AddItem(top)).unwrap();
-        assert_eq!(b.hit_test(Vec2::new(7.0, 7.0)), Some(top_id));
-        assert_eq!(b.hit_test(Vec2::new(1.0, 1.0)), Some(ItemId(0)));
-        assert_eq!(b.hit_test(Vec2::new(15.0, 1.0)), None);
+        assert_eq!(b.hit_test(Vec2::new(7.0, 7.0), 0.5), Some(top_id));
+        assert_eq!(b.hit_test(Vec2::new(1.0, 1.0), 0.5), Some(ItemId(0)));
+        assert_eq!(b.hit_test(Vec2::new(15.0, 1.0), 0.5), None);
     }
 
     #[test]

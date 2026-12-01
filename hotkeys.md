@@ -114,6 +114,17 @@ Double-clicking a note also edits it. A new note that is left empty disappears.
 Resizing a note with its corner handles changes its text box (the text re-wraps); the font size is set in the
 info bar (spin button), together with **B** (bold) and <u>U</u> (underline) toggles.
 
+## Frames & arrows
+
+| Keys | Action | Action id |
+|---|---|---|
+| `b` | Frame around the selection, or a new empty frame at the pointer | `add-frame` |
+| `a` | Arrow tool: drag from start to end to draw an arrow (`Escape` cancels) | `arrow-tool` |
+
+Frames are drawn behind everything else. Click a frame's border or title to select it (clicking inside reaches
+its contents); dragging a frame moves everything fully inside it. `Return` on a selected frame edits its title.
+A selected arrow shows handles on both ends; drag them to move the ends.
+
 ## Help
 
 | Keys | Action | Action id |

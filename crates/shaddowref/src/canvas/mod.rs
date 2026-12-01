@@ -20,6 +20,8 @@ use shaddowref_core::leader::Leader;
 /// Gap between images placed side by side on import (world units).
 const PLACEMENT_GAP: f64 = 20.0;
 /// Screen-space margin around content for "frame all" (pixels).
+/// How close (screen pixels) a click must be to a thin element (frame border, arrow).
+const HIT_TOLERANCE_PX: f64 = 6.0;
 const FRAME_MARGIN: f64 = 40.0;
 /// On-screen size of a loading placeholder (pixels).
 const PLACEHOLDER_SIZE: Vec2 = Vec2::new(240.0, 160.0);
@@ -110,6 +112,11 @@ impl CanvasWidget {
         for f in self.imp().state_listeners.borrow().iter() {
             f();
         }
+    }
+
+    /// Hit-test tolerance in world units: a few screen pixels at the current zoom.
+    pub fn hit_tolerance(&self) -> f64 {
+        HIT_TOLERANCE_PX / self.imp().camera.borrow().zoom()
     }
 
     /// The active keymap (for the help overlay).
@@ -270,6 +277,8 @@ impl CanvasWidget {
             Action::ToggleBold => crate::features::notes::toggle_bold(self),
             Action::ToggleUnderline => crate::features::notes::toggle_underline(self),
             Action::ShowHelp => crate::features::help::show(self),
+            Action::AddFrame => crate::features::frames::add(self),
+            Action::ArrowTool => crate::features::arrows::start_tool(self),
             Action::SaveBoard => crate::document::spawn_save(self, false),
             Action::SaveBoardAs => crate::document::spawn_save(self, true),
         }
