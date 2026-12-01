@@ -386,9 +386,10 @@ fn install_drag(canvas: &CanvasWidget) {
             notes::edit_item(&c, id);
         }
     });
+    // Both gestures must be attached to the canvas before they can be grouped.
     canvas.add_controller(drag.clone());
+    canvas.add_controller(click.clone());
     click.group_with(&drag);
-    canvas.add_controller(click);
 }
 
 fn install_pinch(canvas: &CanvasWidget) {
