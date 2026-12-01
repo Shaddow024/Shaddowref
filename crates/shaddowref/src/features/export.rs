@@ -12,7 +12,7 @@ use gtk4 as gtk;
 use shaddowref_core::board::Item;
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::Color;
-use shaddowref_core::export::{ExportFrame, export_frame};
+use shaddowref_core::export::{ExportFrame, export_frame, export_frame_at};
 use std::path::PathBuf;
 
 /// Empty space around the content (world units = pixels at native scale).
@@ -116,6 +116,30 @@ pub fn render(
         .reduce(|a, b| a.union(&b))
         .ok_or_else(|| anyhow!("there is nothing to render"))?;
     let frame = export_frame(content, MARGIN, max_px);
+    render_frame(canvas, items, frame)
+}
+
+/// Render one image item on its own (no margin) with its look applied, at the resolution
+/// of its source pixels, scaled down so that neither side exceeds `max_px`. Used to copy or
+/// drag out a cropped/rotated/flipped/grayscale image. UI thread only, like [`render`].
+pub fn render_image(
+    canvas: &CanvasWidget,
+    item: &Item,
+    max_px: f64,
+) -> anyhow::Result<(gdk::Texture, ExportFrame)> {
+    let img = item
+        .as_image()
+        .ok_or_else(|| anyhow!("the element is not an image"))?;
+    let native = (1.0 / img.scale).min(shaddowref_core::camera::MAX_ZOOM);
+    let frame = export_frame_at(item.bounds(), 0.0, native, max_px);
+    render_frame(canvas, std::slice::from_ref(item), frame)
+}
+
+fn render_frame(
+    canvas: &CanvasWidget,
+    items: &[Item],
+    frame: ExportFrame,
+) -> anyhow::Result<(gdk::Texture, ExportFrame)> {
     // The renderer's camera can't zoom out further than MIN_ZOOM; below that the PNG would be cut off.
     if frame.scale < shaddowref_core::camera::MIN_ZOOM {
         anyhow::bail!(

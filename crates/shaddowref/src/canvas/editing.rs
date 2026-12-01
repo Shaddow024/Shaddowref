@@ -68,6 +68,14 @@ impl CanvasWidget {
         self.imp().textures.borrow().clone()
     }
 
+    /// The original file bytes of an image asset (cheap: reference-counted).
+    pub fn asset_bytes(
+        &self,
+        asset: &shaddowref_core::board::AssetId,
+    ) -> Option<shaddowref_core::format::AssetBytes> {
+        self.imp().assets.borrow().get(asset).cloned()
+    }
+
     pub fn camera(&self) -> shaddowref_core::camera::Camera {
         *self.imp().camera.borrow()
     }

@@ -175,6 +175,7 @@ e.g. `Shift` to keep the stacking order and `f` for frames.
 | `Shift` + left-drag on image (or Shift at release) | Move without changing the stacking order |
 | Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
 | Left-drag a corner handle | Scale the selection around the opposite corner |
+| `Alt` + left-drag on image | Drag the image out to another program (the original file; a cropped/rotated/… image as a rendered picture) |
 | Mouse wheel | Zoom at cursor |
 | Middle-drag | Pan |
 | `Space` + left-drag | Pan (does not open the space menu) |

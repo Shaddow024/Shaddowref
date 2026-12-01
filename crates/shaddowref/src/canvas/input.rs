@@ -4,6 +4,7 @@
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
 //! - Left: select / move / scale (corner handles) / rubber band; see `Drag`
 //! - Middle-drag, or Space + left-drag: pan
+//! - Alt + left-drag on an image: drag it out to another program (`features::drag_out`)
 //! - Double-click a note: edit it in place (`features::notes`); while editing, the canvas
 //!   ignores keys and a primary click outside the note finishes the edit
 //! - Double-click a frame's border/title: edit its title (`features::frames`), same rules
@@ -15,7 +16,7 @@
 //! - Keyboard: see `hotkeys.md` (bindings live in `shaddowref_core::keymap`)
 
 use super::CanvasWidget;
-use crate::features::{arrows, crop, frames, notes};
+use crate::features::{arrows, crop, drag_out, frames, notes};
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
@@ -269,6 +270,14 @@ fn install_drag(canvas: &CanvasWidget) {
             gdk::BUTTON_PRIMARY if arrows::tool_active(&c) => Drag::DrawArrow {
                 start: c.screen_to_world(Vec2::new(x, y)),
             },
+            // Alt on an image: leave the press to the drag-out source (`features::drag_out`).
+            gdk::BUTTON_PRIMARY
+                if g.current_event_state()
+                    .contains(gdk::ModifierType::ALT_MASK)
+                    && drag_out::image_at(&c, Vec2::new(x, y)).is_some() =>
+            {
+                Drag::None
+            }
             gdk::BUTTON_PRIMARY => c.begin_primary(Vec2::new(x, y), shift),
             _ => Drag::None,
         };

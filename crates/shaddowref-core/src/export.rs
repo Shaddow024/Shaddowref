@@ -25,16 +25,27 @@ impl ExportFrame {
 /// Grow `content` by `margin` on every side and render it at 1 px per world unit,
 /// unless a side would exceed `max_px`: then scale down uniformly to fit.
 pub fn export_frame(content: Rect, margin: f64, max_px: f64) -> ExportFrame {
+    export_frame_at(content, margin, 1.0, max_px)
+}
+
+/// Like [`export_frame`], but at `scale` pixels per world unit (e.g. an image's native
+/// resolution), still scaled down to fit `max_px`. A non-positive `scale` means 1.0.
+pub fn export_frame_at(content: Rect, margin: f64, scale: f64, max_px: f64) -> ExportFrame {
     let margin = margin.max(0.0);
+    let preferred = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     let world = Rect {
         min: content.min - Vec2::new(margin, margin),
         max: content.max + Vec2::new(margin, margin),
     };
-    let longest = world.width().max(world.height());
+    let longest = world.width().max(world.height()) * preferred;
     let scale = if longest > max_px && longest > 0.0 {
-        max_px / longest
+        preferred * max_px / longest
     } else {
-        1.0
+        preferred
     };
     let px = |len: f64| (len * scale).ceil().clamp(1.0, max_px.max(1.0)) as u32;
     ExportFrame {
@@ -102,5 +113,28 @@ mod tests {
     fn empty_content_still_gives_a_pixel() {
         let f = export_frame(rect(5.0, 5.0, 0.0, 0.0), 0.0, 16384.0);
         assert_eq!((f.width, f.height), (1, 1));
+    }
+
+    #[test]
+    fn custom_scale_renders_at_native_resolution() {
+        // An image shown at 25% renders at 4 px per world unit.
+        let f = export_frame_at(rect(0.0, 0.0, 100.0, 50.0), 0.0, 4.0, 16384.0);
+        assert_eq!(f.scale, 4.0);
+        assert_eq!((f.width, f.height), (400, 200));
+    }
+
+    #[test]
+    fn custom_scale_still_fits_max_px() {
+        let f = export_frame_at(rect(0.0, 0.0, 100.0, 50.0), 0.0, 4.0, 200.0);
+        assert_eq!(f.scale, 2.0);
+        assert_eq!((f.width, f.height), (200, 100));
+    }
+
+    #[test]
+    fn invalid_custom_scale_means_native() {
+        let f = export_frame_at(rect(0.0, 0.0, 10.0, 10.0), 0.0, f64::NAN, 16384.0);
+        assert_eq!(f.scale, 1.0);
+        let f = export_frame_at(rect(0.0, 0.0, 10.0, 10.0), 0.0, 0.0, 16384.0);
+        assert_eq!(f.scale, 1.0);
     }
 }

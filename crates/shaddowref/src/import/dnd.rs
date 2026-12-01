@@ -12,6 +12,10 @@ pub fn install(canvas: &CanvasWidget) {
     let target = gtk::DropTargetAsync::new(None, gdk::DragAction::COPY);
 
     target.connect_accept(|_, drop| {
+        // Our own drags (Alt+drag an image out, `features::drag_out`) are not imports.
+        if drop.drag().is_some() {
+            return false;
+        }
         let formats = drop.formats();
         let ok = supported(&formats);
         tracing::debug!(
