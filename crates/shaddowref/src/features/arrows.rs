@@ -66,6 +66,10 @@ fn round_stroke(width: f64) -> gsk::Stroke {
 }
 
 /// Draw an arrow item through `camera`: the shaft up to the head, then the filled head.
+/// Width (screen px) and opacity of the dark outline around arrows.
+const OUTLINE_PX: f64 = 1.25;
+const OUTLINE_ALPHA: f32 = 0.55;
+
 pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some((from, to, width)) = screen_geometry(item, camera) else {
         return;
@@ -76,15 +80,29 @@ pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some(head) = shapes::arrowhead(from, to, width) else {
         return;
     };
-    if (head.base - from).length() > 0.0 {
-        snapshot.append_stroke(&line_path(from, head.base), &round_stroke(width), &color);
-    }
     let builder = gsk::PathBuilder::new();
     builder.move_to(head.tip.x as f32, head.tip.y as f32);
     builder.line_to(head.left.x as f32, head.left.y as f32);
     builder.line_to(head.right.x as f32, head.right.y as f32);
     builder.close();
-    snapshot.append_fill(&builder.to_path(), gsk::FillRule::Winding, &color);
+    let head_path = builder.to_path();
+    let has_shaft = (head.base - from).length() > 0.0;
+
+    // A thin dark outline first, so arrows stay visible on images of any colour.
+    let outline = gdk::RGBA::new(0.0, 0.0, 0.0, OUTLINE_ALPHA);
+    if has_shaft {
+        snapshot.append_stroke(
+            &line_path(from, head.base),
+            &round_stroke(width + 2.0 * OUTLINE_PX),
+            &outline,
+        );
+    }
+    snapshot.append_stroke(&head_path, &round_stroke(2.0 * OUTLINE_PX), &outline);
+
+    if has_shaft {
+        snapshot.append_stroke(&line_path(from, head.base), &round_stroke(width), &color);
+    }
+    snapshot.append_fill(&head_path, gsk::FillRule::Winding, &color);
 }
 
 /// Selection highlight: a wider, light stroke along the line (drawn under the arrow).

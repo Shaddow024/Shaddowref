@@ -85,9 +85,12 @@ pub fn render(result: Result<Response, ClientError>, bounds: Option<Rect>) -> Ca
             width,
             height,
             base64,
+            world,
         }) => {
             let mut text = format!("Screenshot: {width}×{height} px PNG.");
-            if let Some(b) = bounds {
+            // Prefer the exact rectangle the app reports (it includes margins); fall back to
+            // the elements' bounds for older app versions.
+            if let Some(b) = world.or(bounds) {
                 text.push_str(&format!(
                     " It shows the world rectangle x {:.0}..{:.0}, y {:.0}..{:.0} \
                      (about {:.3} px per world unit).",

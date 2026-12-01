@@ -713,7 +713,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             if items.is_empty() {
                 return Err(invalid("the board is empty, nothing to render"));
             }
-            let (texture, _frame) = features::export::render(&canvas, &items, f64::from(max_px))
+            let (texture, frame) = features::export::render(&canvas, &items, f64::from(max_px))
                 .map_err(|e| failed(format!("{e:#}")))?;
             let (width, height) = (texture.width() as u32, texture.height() as u32);
             let base64 = gio::spawn_blocking(move || {
@@ -726,6 +726,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
                 width,
                 height,
                 base64,
+                world: Some(frame.world),
             })
         }
     }

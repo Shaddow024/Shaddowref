@@ -179,11 +179,13 @@ pub enum Response {
     Saved {
         path: PathBuf,
     },
-    /// A PNG image, base64-encoded.
+    /// A PNG image, base64-encoded. `world` is the board rectangle it shows (if known).
     Png {
         width: u32,
         height: u32,
         base64: String,
+        #[serde(default)]
+        world: Option<Rect>,
     },
     /// Success without data.
     Done,

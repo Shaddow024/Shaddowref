@@ -179,6 +179,7 @@ async fn screenshot_returns_image_and_bounds() {
             width: 200,
             height: 100,
             base64: "iVBORw0KGgo=".into(),
+            world: None, // older app: the MCP server falls back to the elements' bounds
         }),
         Request::Info => Outcome::Result(Response::Info {
             info: BoardInfo {
@@ -219,4 +220,21 @@ async fn screenshot_returns_image_and_bounds() {
             max_size: Some(200)
         }
     );
+}
+
+#[test]
+fn screenshot_text_prefers_the_world_rect_reported_by_the_app() {
+    let resp = Response::Png {
+        width: 230,
+        height: 120,
+        base64: "iVBORw0KGgo=".into(),
+        world: Some(Rect::from_origin_size(
+            Vec2::new(-20.0, -20.0),
+            Vec2::new(460.0, 240.0),
+        )),
+    };
+    let bounds = Some(Rect::from_origin_size(Vec2::ZERO, Vec2::new(400.0, 200.0)));
+    let result = super::render(Ok(resp), bounds);
+    let text = text_of(&result);
+    assert!(text.contains("x -20..440, y -20..220"), "{text}");
 }
