@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(press(&mut l, "a"), Outcome::Run(Action::ImportImages));
         assert!(l.is_held(), "still held after chord");
         // Repeating the chord while held works too.
-        assert_eq!(press(&mut l, "f"), Outcome::Run(Action::FrameAll));
+        assert_eq!(press(&mut l, "f"), Outcome::Run(Action::AddFrame));
         l.space_released();
         assert_eq!(l, Leader::Idle);
     }

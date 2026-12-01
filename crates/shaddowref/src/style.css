@@ -1,13 +1,15 @@
 /* Shaddowref UI chrome. The canvas itself is drawn in code. */
 
+/* Menus are fully opaque and shadowless: no blending needed, cheaper to draw. */
 .leader-menu {
-  background-color: rgba(28, 28, 30, 0.96);
+  background-color: #1c1c1e;
+  background-image: none;
   color: #d8d8d8;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid #3a3a3d;
   border-radius: 8px;
   padding: 10px 14px;
   margin: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  box-shadow: none;
 }
 
 .leader-menu .title {
@@ -22,10 +24,6 @@
   color: #e5b567;
 }
 
-/* Click-through mode: let the compositor show what's under the window. */
-window.background.click-through {
-  background-color: transparent;
-}
 
 /* Info bar above the canvas. */
 .info-bar {
@@ -84,10 +82,10 @@ popover.help-overlay > contents {
   background-color: #1c1c1e;
   background-image: none;
   color: #d8d8d8;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid #3a3a3d;
   border-radius: 12px;
   padding: 20px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+  box-shadow: none;
 }
 
 popover.help-overlay scrolledwindow,
@@ -123,19 +121,19 @@ popover.help-overlay .key {
 }
 
 /* Note controls in the info bar. */
-.note-controls .note-control {
+.text-controls .text-control {
   min-width: 22px;
   min-height: 20px;
   padding: 0 4px;
   color: #d8d8d8;
 }
-.note-controls .note-control:checked {
+.text-controls .text-control:checked {
   background-color: rgba(229, 181, 103, 0.25);
   color: #ffffff;
 }
-.note-controls .partial {
+.text-controls .partial {
   opacity: 0.6;
 }
-.note-controls spinbutton.note-font-size {
+.text-controls spinbutton.text-font-size {
   min-height: 20px;
 }

@@ -75,7 +75,7 @@ fn registers_every_tool_and_instructions() {
         "delete_elements",
         "get_selection",
         "select",
-        "frame_view",
+        "view",
         "arrange",
         "undo",
         "redo",

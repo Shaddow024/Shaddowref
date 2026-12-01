@@ -29,7 +29,7 @@ An explicit binding for a modified combo (e.g. `ctrl+h`) takes precedence over t
 | `i`, `plus`, `equal`, `KP_Add` | ⇕ Zoom in | `zoom-in` |
 | `o`, `minus`, `KP_Subtract` | ⇕ Zoom out | `zoom-out` |
 | `1`, `KP_1` | Zoom to 100% | `zoom-reset` |
-| `f`, `Home` | Frame all images | `frame-all` |
+| `v`, `Home` | View all: fit everything in the window | `view-all` |
 
 ## Space menu (Helix-style)
 
@@ -39,9 +39,9 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | Keys | Action | Action id |
 |---|---|---|
 | `space a` | Add images via file dialog | `import-images` |
-| `space m` | Add a text note at the pointer | `add-note` |
+| `space t` | Add a text note at the pointer | `add-note` |
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
-| `space f` | Frame all images | `frame-all` |
+| `space f` | Add a frame (around the selection, if any) | `add-frame` |
 | `space d` | Delete selected images | `delete-selection` |
 | `space n` | New (empty) board | `new-board` |
 | `space o` | Open a `.shref` board | `open-board` |
@@ -52,22 +52,7 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space y` | Flip selection vertically | `flip-vertical` |
 | `space l` | Arrange images neatly (selection, or all) | `arrange` |
 | `space e` | Export the board as PNG | `export-png` |
-| `space t` | Toggle click-through (see below) | `toggle-click-through` |
 
-## Click-through
-
-Click-through turns Shaddowref into a see-through overlay for tracing: the background disappears, the images
-are drawn at `canvas.click_through_opacity` (default 50%), and **all mouse input passes to the window below**.
-A hint in the top-left corner shows that the mode is on.
-
-**On niri this only makes sense for a floating window on top of another window.** Tiled windows never
-overlap, so there's nothing underneath to click. Make Shaddowref floating (`Mod+V` toggles floating by
-default, or use the window rule in `data/niri-example.kdl`), put it over the app you're tracing in, then:
-
-- `space t` (while Shaddowref has keyboard focus) turns it on and off.
-- `shaddowref --click-through` toggles it in the running instance from anywhere. You'll need this to turn
-  it off, because you can't click the window to focus it any more. Bind it to a key in niri (see
-  `data/niri-example.kdl`). It exits with status 1 if Shaddowref isn't running.
 
 ## Selection & editing
 
@@ -80,7 +65,7 @@ default, or use the window rule in `data/niri-example.kdl`), put it over the app
 | `Escape` | Clear selection | `clear-selection` |
 | `Page_Up` | Bring selection to front | `bring-to-front` |
 | `Page_Down` | Send selection to back | `send-to-back` |
-| `shift+f` | Frame selection (or all, if nothing is selected) | `frame-selection` |
+| `shift+v` | View selection: fit it in the window (or everything, if nothing is selected) | `view-selection` |
 
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
 
@@ -105,24 +90,27 @@ frame, drag inside it to move it. `Enter` (or clicking outside the image) applie
 | Keys | Action | Action id |
 |---|---|---|
 | `Return`, `KP_Enter` (or double-click) | Edit the selected note (`Escape` or a click outside finishes) | `edit-note` |
-| `ctrl+b` | Toggle bold on the selected notes | `toggle-bold` |
-| `ctrl+u` | Toggle underline on the selected notes | `toggle-underline` |
+| `ctrl+b` | Toggle bold on the selected notes / frame titles | `toggle-bold` |
+| `ctrl+u` | Toggle underline on the selected notes / frame titles | `toggle-underline` |
+| `ctrl+shift+i` | Toggle italic on the selected notes / frame titles (`ctrl+i` stays coarse zoom-in) | `toggle-italic` |
 
 While editing a note, `Enter` inserts a new line; `Escape`, `ctrl+Return` or a click outside finishes.
 Double-clicking a note also edits it. A new note that is left empty disappears.
 
-Resizing a note with its corner handles changes its text box (the text re-wraps); the font size is set in the
-info bar (spin button), together with **B** (bold) and <u>U</u> (underline) toggles.
+Resizing a note with its corner handles changes its text box (the text re-wraps). Font, size, **B**old,
+*I*talic and <u>U</u>nderline are set in the info bar while notes or frames are selected.
 
 ## Frames & arrows
 
 | Keys | Action | Action id |
 |---|---|---|
-| `b` | Frame around the selection, or a new empty frame at the pointer | `add-frame` |
+| `space f` | Frame around the selection, or a new empty frame at the pointer; its title is edited right away | `add-frame` |
 | `a` | Arrow tool: drag from start to end to draw an arrow (`Escape` cancels) | `arrow-tool` |
 
-Frames are drawn behind everything else. Click a frame's border or title to select it (clicking inside reaches
-its contents); dragging a frame moves everything fully inside it. `Return` on a selected frame edits its title.
+Frames look like text boxes with a header band holding the title, and are drawn behind everything else.
+Click a frame's border or header to select it (clicking inside reaches its contents); dragging a frame moves
+everything fully inside it. `Return` or double-clicking the header edits the title. The title's font, size,
+bold, italic and underline are set in the info bar (or with the shortcuts above), just like a note's text.
 A selected arrow shows handles on both ends; drag them to move the ends.
 
 ## Help

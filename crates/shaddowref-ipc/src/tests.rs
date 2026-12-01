@@ -13,6 +13,24 @@ fn socket_path_needs_absolute_runtime_dir() {
 }
 
 #[test]
+fn socket_override_wins_when_absolute() {
+    let xdg = Some(OsStr::new("/run/user/1000"));
+    assert_eq!(
+        resolve_socket_path(Some(OsStr::new("/run/user/1000/shaddowref-test.sock")), xdg),
+        Some(PathBuf::from("/run/user/1000/shaddowref-test.sock"))
+    );
+    assert_eq!(
+        resolve_socket_path(Some(OsStr::new("relative.sock")), xdg),
+        None,
+        "a relative override is an error, not a silent fallback to the real socket"
+    );
+    assert_eq!(
+        resolve_socket_path(None, xdg),
+        Some(PathBuf::from("/run/user/1000/shaddowref.sock"))
+    );
+}
+
+#[test]
 fn request_wire_format() {
     let r: RequestEnvelope = serde_json::from_str(r#"{"id":1,"method":"ping"}"#).unwrap();
     assert_eq!(
@@ -60,7 +78,7 @@ fn params_may_be_omitted_when_all_optional() {
     for (json, expected) in [
         (
             r#"{"id":1,"method":"frame_view"}"#,
-            Request::FrameView { ids: vec![] },
+            Request::View { ids: vec![] },
         ),
         (
             r#"{"id":1,"method":"arrange"}"#,
@@ -84,7 +102,7 @@ fn params_may_be_omitted_when_all_optional() {
     }
     assert_eq!(
         parse_request_body(r#"{"method":"frame_view"}"#),
-        Ok(Request::FrameView { ids: vec![] })
+        Ok(Request::View { ids: vec![] })
     );
     assert!(parse_request_body("[1]").is_err());
     // Required params are still required.
@@ -134,7 +152,7 @@ fn every_request_roundtrips() {
         },
         Request::GetSelection,
         Request::SetSelection { ids: vec![] },
-        Request::FrameView { ids: vec![] },
+        Request::View { ids: vec![] },
         Request::Arrange { ids: vec![] },
         Request::Undo,
         Request::Redo,

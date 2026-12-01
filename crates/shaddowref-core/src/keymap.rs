@@ -99,7 +99,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    FrameAll,
+    ViewAll,
     Paste,
     ImportImages,
     Undo,
@@ -109,7 +109,7 @@ pub enum Action {
     ClearSelection,
     BringToFront,
     SendToBack,
-    FrameSelection,
+    ViewSelection,
     NewBoard,
     OpenBoard,
     OpenRecent,
@@ -124,7 +124,6 @@ pub enum Action {
     ResetCrop,
     Arrange,
     ExportPng,
-    ToggleClickThrough,
     AddNote,
     EditNote,
     ToggleBold,
@@ -132,6 +131,7 @@ pub enum Action {
     ShowHelp,
     AddFrame,
     ArrowTool,
+    ToggleItalic,
 }
 
 impl Action {
@@ -143,7 +143,7 @@ impl Action {
         Action::ZoomIn,
         Action::ZoomOut,
         Action::ZoomReset,
-        Action::FrameAll,
+        Action::ViewAll,
         Action::Paste,
         Action::ImportImages,
         Action::Undo,
@@ -153,7 +153,7 @@ impl Action {
         Action::ClearSelection,
         Action::BringToFront,
         Action::SendToBack,
-        Action::FrameSelection,
+        Action::ViewSelection,
         Action::NewBoard,
         Action::OpenBoard,
         Action::OpenRecent,
@@ -168,7 +168,6 @@ impl Action {
         Action::ResetCrop,
         Action::Arrange,
         Action::ExportPng,
-        Action::ToggleClickThrough,
         Action::AddNote,
         Action::EditNote,
         Action::ToggleBold,
@@ -176,6 +175,7 @@ impl Action {
         Action::ShowHelp,
         Action::AddFrame,
         Action::ArrowTool,
+        Action::ToggleItalic,
     ];
 
     /// Help-overlay groups, in display order.
@@ -193,8 +193,8 @@ impl Action {
     pub fn category(self) -> &'static str {
         use Action::*;
         match self {
-            PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut | ZoomReset | FrameAll
-            | FrameSelection => "Navigation",
+            PanLeft | PanDown | PanUp | PanRight | ZoomIn | ZoomOut | ZoomReset | ViewAll
+            | ViewSelection => "Navigation",
             Undo | Redo | DeleteSelection | SelectAll | ClearSelection | BringToFront
             | SendToBack | Arrange => "Selection & editing",
             RotateClockwise
@@ -204,11 +204,11 @@ impl Action {
             | ToggleGrayscale
             | CropImage
             | ResetCrop => "Images",
-            AddNote | EditNote | ToggleBold | ToggleUnderline => "Notes",
+            AddNote | EditNote | ToggleBold | ToggleUnderline | ToggleItalic => "Notes",
             AddFrame | ArrowTool => "Frames & arrows",
             NewBoard | OpenBoard | OpenRecent | SaveBoard | SaveBoardAs | ExportPng | Paste
             | ImportImages => "Files & import",
-            ToggleClickThrough | ShowHelp => "View",
+            ShowHelp => "View",
         }
     }
 
@@ -222,7 +222,7 @@ impl Action {
             Action::ZoomIn => "Zoom in",
             Action::ZoomOut => "Zoom out",
             Action::ZoomReset => "Zoom to 100%",
-            Action::FrameAll => "Frame all",
+            Action::ViewAll => "View all (fit everything in the window)",
             Action::Paste => "Paste",
             Action::ImportImages => "Add images…",
             Action::Undo => "Undo",
@@ -232,7 +232,7 @@ impl Action {
             Action::ClearSelection => "Clear selection",
             Action::BringToFront => "Bring to front",
             Action::SendToBack => "Send to back",
-            Action::FrameSelection => "Frame selection",
+            Action::ViewSelection => "View selection (fit it in the window)",
             Action::NewBoard => "New board",
             Action::OpenBoard => "Open board…",
             Action::OpenRecent => "Open recent…",
@@ -247,13 +247,13 @@ impl Action {
             Action::ResetCrop => "Reset crop",
             Action::Arrange => "Arrange images",
             Action::ExportPng => "Export as PNG…",
-            Action::ToggleClickThrough => "Toggle click-through",
             Action::AddNote => "Add a text note",
             Action::EditNote => "Edit note text / frame title",
-            Action::ToggleBold => "Toggle bold (notes)",
-            Action::ToggleUnderline => "Toggle underline (notes)",
+            Action::ToggleBold => "Toggle bold (notes, frame titles)",
+            Action::ToggleUnderline => "Toggle underline (notes, frame titles)",
+            Action::ToggleItalic => "Toggle italic (notes, frame titles)",
             Action::ShowHelp => "Show all hotkeys",
-            Action::AddFrame => "Frame around the selection (or a new frame)",
+            Action::AddFrame => "Add a frame (around the selection, if any)",
             Action::ArrowTool => "Draw an arrow (drag)",
         }
     }
@@ -311,8 +311,8 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("KP_Subtract", Action::ZoomOut),
     ("1", Action::ZoomReset),
     ("KP_1", Action::ZoomReset),
-    ("f", Action::FrameAll),
-    ("Home", Action::FrameAll),
+    ("v", Action::ViewAll),
+    ("Home", Action::ViewAll),
     ("ctrl+v", Action::Paste),
     ("u", Action::Undo),
     ("ctrl+z", Action::Undo),
@@ -326,7 +326,7 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("Escape", Action::ClearSelection),
     ("Page_Up", Action::BringToFront),
     ("Page_Down", Action::SendToBack),
-    ("shift+f", Action::FrameSelection),
+    ("shift+v", Action::ViewSelection),
     ("ctrl+s", Action::SaveBoard),
     ("ctrl+shift+s", Action::SaveBoardAs),
     ("r", Action::RotateClockwise),
@@ -338,18 +338,18 @@ pub const DEFAULT_BINDINGS: &[(&str, Action)] = &[
     ("KP_Enter", Action::EditNote),
     ("ctrl+b", Action::ToggleBold),
     ("ctrl+u", Action::ToggleUnderline),
+    ("ctrl+shift+i", Action::ToggleItalic),
     ("question", Action::ShowHelp),
     ("F1", Action::ShowHelp),
-    ("b", Action::AddFrame),
     ("a", Action::ArrowTool),
 ];
 
 /// Default space-menu bindings, in menu order. Written `space <key>` in `hotkeys.md`.
 pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("a", Action::ImportImages),
-    ("m", Action::AddNote),
+    ("t", Action::AddNote),
     ("p", Action::Paste),
-    ("f", Action::FrameAll),
+    ("f", Action::AddFrame),
     ("d", Action::DeleteSelection),
     ("n", Action::NewBoard),
     ("o", Action::OpenBoard),
@@ -360,7 +360,6 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("y", Action::FlipVertical),
     ("l", Action::Arrange),
     ("e", Action::ExportPng),
-    ("t", Action::ToggleClickThrough),
 ];
 
 #[derive(Debug, Clone)]
@@ -528,7 +527,7 @@ mod tests {
         assert_eq!(resolve("l"), Some((Action::PanRight, Step::Normal)));
         assert_eq!(resolve("i"), Some((Action::ZoomIn, Step::Normal)));
         assert_eq!(resolve("o"), Some((Action::ZoomOut, Step::Normal)));
-        assert_eq!(resolve("Home"), Some((Action::FrameAll, Step::Normal)));
+        assert_eq!(resolve("Home"), Some((Action::ViewAll, Step::Normal)));
     }
 
     #[test]
@@ -557,10 +556,10 @@ mod tests {
     #[test]
     fn exact_binding_beats_step_rule() {
         let mut km = Keymap::default();
-        km.bind(KeyCombo::new(ctrl(), "h"), Action::FrameAll);
+        km.bind(KeyCombo::new(ctrl(), "h"), Action::ViewAll);
         assert_eq!(
             km.resolve(&KeyCombo::new(ctrl(), "h")),
-            Some((Action::FrameAll, Step::Normal))
+            Some((Action::ViewAll, Step::Normal))
         );
         // Shift still uses the rule.
         assert_eq!(
@@ -605,7 +604,7 @@ mod tests {
         }
         for a in [
             ZoomReset,
-            FrameAll,
+            ViewAll,
             Paste,
             ImportImages,
             Undo,
@@ -640,10 +639,10 @@ mod tests {
     #[test]
     fn bind_overrides_existing() {
         let mut km = Keymap::default();
-        km.bind(KeyCombo::parse("h").unwrap(), Action::FrameAll);
+        km.bind(KeyCombo::parse("h").unwrap(), Action::ViewAll);
         assert_eq!(
             km.lookup(&KeyCombo::parse("h").unwrap()),
-            Some(Action::FrameAll)
+            Some(Action::ViewAll)
         );
     }
 
@@ -667,7 +666,7 @@ mod tests {
             "zoom-in",
             "zoom-out",
             "zoom-reset",
-            "frame-all",
+            "view-all",
             "paste",
             "import-images",
             "undo",
@@ -677,7 +676,7 @@ mod tests {
             "clear-selection",
             "bring-to-front",
             "send-to-back",
-            "frame-selection",
+            "view-selection",
             "new-board",
             "open-board",
             "open-recent",
@@ -692,7 +691,6 @@ mod tests {
             "reset-crop",
             "arrange",
             "export-png",
-            "toggle-click-through",
             "add-note",
             "edit-note",
             "toggle-bold",
@@ -700,6 +698,7 @@ mod tests {
             "show-help",
             "add-frame",
             "arrow-tool",
+            "toggle-italic",
         ];
         for n in names {
             let a: Action = serde_json::from_str(&format!("\"{n}\"")).unwrap();
@@ -724,8 +723,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "m", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
-                "t"
+                "a", "t", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
             ]
         );
     }
@@ -752,7 +750,8 @@ mod tests {
     fn note_and_help_bindings() {
         let km = Keymap::default();
         let leader = |k: &str| km.resolve_leader(&KeyCombo::parse(k).unwrap());
-        assert_eq!(leader("m"), Some(Action::AddNote));
+        assert_eq!(leader("t"), Some(Action::AddNote));
+        assert_eq!(leader("m"), None);
         assert_eq!(resolve("Return"), Some((Action::EditNote, Step::Normal)));
         assert_eq!(resolve("ctrl+b"), Some((Action::ToggleBold, Step::Normal)));
         assert_eq!(
@@ -764,8 +763,28 @@ mod tests {
     }
 
     #[test]
+    fn italic_binding_does_not_shadow_coarse_zoom() {
+        assert_eq!(
+            resolve("ctrl+shift+i"),
+            Some((Action::ToggleItalic, Step::Normal))
+        );
+        assert_eq!(resolve("ctrl+i"), Some((Action::ZoomIn, Step::Coarse)));
+    }
+
+    #[test]
     fn frame_and_arrow_bindings() {
-        assert_eq!(resolve("b"), Some((Action::AddFrame, Step::Normal)));
+        let km = Keymap::default();
+        assert_eq!(
+            km.resolve_leader(&KeyCombo::parse("f").unwrap()),
+            Some(Action::AddFrame)
+        );
+        assert_eq!(resolve("b"), None);
+        assert_eq!(resolve("v"), Some((Action::ViewAll, Step::Normal)));
+        assert_eq!(
+            resolve("shift+v"),
+            Some((Action::ViewSelection, Step::Normal))
+        );
+        assert_eq!(resolve("f"), None, "f no longer means view all");
         assert_eq!(resolve("a"), Some((Action::ArrowTool, Step::Normal)));
         assert_eq!(Action::AddFrame.category(), "Frames & arrows");
         assert_eq!(Action::ArrowTool.category(), "Frames & arrows");
@@ -794,7 +813,6 @@ mod tests {
         assert_eq!(leader("y"), Some(Action::FlipVertical));
         assert_eq!(leader("l"), Some(Action::Arrange));
         assert_eq!(leader("e"), Some(Action::ExportPng));
-        assert_eq!(leader("t"), Some(Action::ToggleClickThrough));
     }
 
     #[test]
@@ -845,12 +863,11 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "a", "m", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
-                "t"
+                "a", "t", "p", "f", "d", "n", "o", "shift+o", "s", "shift+s", "x", "y", "l", "e",
             ]
         );
         km.bind_leader(KeyCombo::parse("z").unwrap(), Action::ZoomReset);
-        assert_eq!(km.leader_entries().len(), 16);
+        assert_eq!(km.leader_entries().len(), 15);
     }
 
     #[test]

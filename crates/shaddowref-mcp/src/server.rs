@@ -23,7 +23,7 @@ user can undo it (and so can you, with `undo`).
 Suggested workflow: call `board_info` and `list_elements` to see what is there, `screenshot` to \
 actually look at the board, then add or arrange elements (`add_image`, `add_note`, `add_frame`, \
 `move_elements`, `arrange`, …) and take another screenshot to check the result. Use \
-`frame_view` to show the user what you changed. Save only when asked (`save_board`).";
+`view` to show the user what you changed. Save only when asked (`save_board`).";
 
 /// Forwards tool calls to the Shaddowref IPC socket.
 #[derive(Debug, Clone)]
@@ -290,11 +290,11 @@ impl ShaddowrefServer {
     }
 
     #[tool(description = "Zoom/pan the app's view to fit these elements (all if omitted).")]
-    async fn frame_view(
+    async fn view(
         &self,
         Parameters(a): Parameters<OptionalIdsArgs>,
     ) -> Result<CallToolResult, McpError> {
-        Ok(self.run(frame_view(&a)).await)
+        Ok(self.run(view(&a)).await)
     }
 
     #[tool(description = "Auto-arrange these elements (all if omitted) into a tidy packed layout.")]

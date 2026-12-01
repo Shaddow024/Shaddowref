@@ -28,6 +28,52 @@ impl Tri {
     }
 }
 
+/// A property all selected elements share, or not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shared<T> {
+    All(T),
+    Mixed,
+}
+
+impl<T: PartialEq + Clone> Shared<T> {
+    /// `All(v)` if every value equals the first, else `Mixed`. `None` for no values.
+    pub fn of(values: impl IntoIterator<Item = T>) -> Option<Shared<T>> {
+        let mut it = values.into_iter();
+        let first = it.next()?;
+        Some(if it.all(|v| v == first) {
+            Shared::All(first)
+        } else {
+            Shared::Mixed
+        })
+    }
+}
+
+/// Text style shared by the selected notes (or frame titles).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StyleSummary {
+    /// Font size, if all share it.
+    pub font_size: Option<f64>,
+    pub bold: Tri,
+    pub italic: Tri,
+    pub underline: Tri,
+    /// Font family (`None` = default font), or mixed.
+    pub font: Shared<Option<String>>,
+}
+
+impl StyleSummary {
+    /// Summary of these styles (at least one).
+    pub fn of(styles: &[crate::board::TextStyle]) -> StyleSummary {
+        let size = styles.first().map_or(0.0, |s| s.font_size);
+        StyleSummary {
+            font_size: styles.iter().all(|s| s.font_size == size).then_some(size),
+            bold: Tri::of(styles.iter().map(|s| s.bold)),
+            italic: Tri::of(styles.iter().map(|s| s.italic)),
+            underline: Tri::of(styles.iter().map(|s| s.underline)),
+            font: Shared::of(styles.iter().map(|s| s.font.clone())).unwrap_or(Shared::All(None)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SelectionSummary {
     Empty,
@@ -42,15 +88,14 @@ pub enum SelectionSummary {
     },
     Notes {
         count: usize,
-        /// Font size, if all notes share it.
-        font_size: Option<f64>,
-        bold: Tri,
-        underline: Tri,
+        style: StyleSummary,
     },
     Frames {
         count: usize,
         /// The title, if exactly one frame is selected.
         title: Option<String>,
+        /// Title style.
+        style: StyleSummary,
     },
     Arrows {
         count: usize,
@@ -98,19 +143,18 @@ pub fn summarize(items: &[&Item]) -> SelectionSummary {
             title: (count == 1)
                 .then(|| first.as_frame().map(|f| f.title.clone()))
                 .flatten(),
+            style: StyleSummary::of(&styles(items)),
         },
         ElementType::Arrow => SelectionSummary::Arrows { count },
-        ElementType::Note => {
-            let notes: Vec<_> = items.iter().filter_map(|i| i.as_note()).collect();
-            let size = notes[0].font_size;
-            SelectionSummary::Notes {
-                count,
-                font_size: notes.iter().all(|n| n.font_size == size).then_some(size),
-                bold: Tri::of(notes.iter().map(|n| n.bold)),
-                underline: Tri::of(notes.iter().map(|n| n.underline)),
-            }
-        }
+        ElementType::Note => SelectionSummary::Notes {
+            count,
+            style: StyleSummary::of(&styles(items)),
+        },
     }
+}
+
+fn styles(items: &[&Item]) -> Vec<crate::board::TextStyle> {
+    items.iter().filter_map(|i| i.text_style()).collect()
 }
 
 #[cfg(test)]
@@ -181,16 +225,20 @@ mod tests {
             summarize(&[&a, &b]),
             SelectionSummary::Notes {
                 count: 2,
-                font_size: Some(24.0),
-                bold: Tri::Mixed,
-                underline: Tri::No,
+                style: StyleSummary {
+                    font_size: Some(24.0),
+                    bold: Tri::Mixed,
+                    italic: Tri::No,
+                    underline: Tri::No,
+                    font: Shared::All(None),
+                },
             }
         );
         b.as_note_mut().unwrap().font_size = 40.0;
-        let SelectionSummary::Notes { font_size, .. } = summarize(&[&a, &b]) else {
+        let SelectionSummary::Notes { style, .. } = summarize(&[&a, &b]) else {
             panic!()
         };
-        assert_eq!(font_size, None);
+        assert_eq!(style.font_size, None);
     }
 
     #[test]
@@ -210,18 +258,52 @@ mod tests {
             summarize(&[&f]),
             SelectionSummary::Frames {
                 count: 1,
-                title: Some("Ships".into())
+                title: Some("Ships".into()),
+                style: StyleSummary::of(&[crate::board::TextStyle::default()]),
             }
         );
         assert_eq!(
             summarize(&[&f, &g]),
             SelectionSummary::Frames {
                 count: 2,
-                title: None
+                title: None,
+                style: StyleSummary::of(&[crate::board::TextStyle::default()]),
             }
         );
         let a = Item::arrow(ItemId(2), Vec2::ZERO, Vec2::new(1.0, 1.0));
         assert_eq!(summarize(&[&a]), SelectionSummary::Arrows { count: 1 });
+    }
+
+    #[test]
+    fn shared_font_of_notes_and_frames() {
+        use crate::geometry::Rect;
+        let mut a = note(0);
+        let mut b = note(1);
+        let SelectionSummary::Notes { style, .. } = summarize(&[&a, &b]) else {
+            panic!()
+        };
+        assert_eq!(style.font, Shared::All(None), "both default");
+        a.as_note_mut().unwrap().font = Some("Inter".into());
+        b.as_note_mut().unwrap().font = Some("Inter".into());
+        let SelectionSummary::Notes { style, .. } = summarize(&[&a, &b]) else {
+            panic!()
+        };
+        assert_eq!(style.font, Shared::All(Some("Inter".into())));
+        b.as_note_mut().unwrap().font = None;
+        let SelectionSummary::Notes { style, .. } = summarize(&[&a, &b]) else {
+            panic!()
+        };
+        assert_eq!(style.font, Shared::Mixed);
+        let mut f = Item::frame(
+            ItemId(5),
+            Rect::from_origin_size(Vec2::ZERO, Vec2::new(5.0, 5.0)),
+            "F",
+        );
+        f.as_frame_mut().unwrap().font = Some("Serif".into());
+        let SelectionSummary::Frames { style, .. } = summarize(&[&f]) else {
+            panic!()
+        };
+        assert_eq!(style.font, Shared::All(Some("Serif".into())));
     }
 
     #[test]

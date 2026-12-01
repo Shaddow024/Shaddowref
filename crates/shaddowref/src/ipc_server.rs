@@ -90,9 +90,11 @@ pub fn start(app: &gtk::Application, canvas: &CanvasWidget) {
         tracing::info!("IPC server disabled in the config");
         return;
     }
-    let Some(path) = shaddowref_ipc::socket_path(std::env::var_os("XDG_RUNTIME_DIR").as_deref())
-    else {
-        tracing::warn!("no usable XDG_RUNTIME_DIR; not starting the IPC server");
+    let Some(path) = shaddowref_ipc::default_socket_path() else {
+        tracing::warn!(
+            "no usable socket path (XDG_RUNTIME_DIR, or an absolute {}); not starting the IPC server",
+            shaddowref_ipc::SOCKET_ENV
+        );
         return;
     };
     // The socket gives full control over the board: only serve from a private directory.
@@ -479,6 +481,8 @@ fn note_data(text: &str, font_size: Option<f64>, width: Option<f64>) -> Result<N
         font_size,
         bold: false,
         underline: false,
+        italic: false,
+        font: None,
     })
 }
 
@@ -700,7 +704,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             canvas.set_selection(existing_ids(&canvas.items(), &ids)?);
             Ok(Response::Done)
         }
-        Request::FrameView { ids } => {
+        Request::View { ids } => {
             if ids.is_empty() {
                 canvas.frame_all();
             } else {

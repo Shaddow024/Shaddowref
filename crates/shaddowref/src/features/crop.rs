@@ -115,8 +115,8 @@ pub fn allows_action(action: Action) -> bool {
         || matches!(
             action,
             Action::ZoomReset
-                | Action::FrameAll
-                | Action::FrameSelection
+                | Action::ViewAll
+                | Action::ViewSelection
                 // Undo/redo change the item, which ends crop mode (see `crop_session`).
                 | Action::Undo
                 | Action::Redo

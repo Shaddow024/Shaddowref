@@ -267,8 +267,8 @@ pub fn select(a: &OptionalIdsArgs) -> Request {
     Request::SetSelection { ids: ids(&a.ids) }
 }
 
-pub fn frame_view(a: &OptionalIdsArgs) -> Request {
-    Request::FrameView { ids: ids(&a.ids) }
+pub fn view(a: &OptionalIdsArgs) -> Request {
+    Request::View { ids: ids(&a.ids) }
 }
 
 pub fn arrange(a: &OptionalIdsArgs) -> Request {

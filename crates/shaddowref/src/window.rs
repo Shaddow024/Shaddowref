@@ -66,7 +66,6 @@ pub fn present(app: &gtk::Application) -> MainWindow {
     config::install(&canvas);
     document::install_close_guard(&window, &canvas);
     document::install_autosave(&canvas);
-    crate::features::click_through::install(window.upcast_ref());
 
     window.present();
     canvas.grab_focus();

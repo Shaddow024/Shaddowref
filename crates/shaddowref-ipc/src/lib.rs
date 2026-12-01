@@ -32,6 +32,30 @@ pub fn socket_path(xdg_runtime_dir: Option<&OsStr>) -> Option<PathBuf> {
     dir.is_absolute().then(|| dir.join(SOCKET_NAME))
 }
 
+/// Environment variable overriding the socket path (absolute). Used by test runs so they
+/// never talk to the user's own instance.
+pub const SOCKET_ENV: &str = "SHADDOWREF_SOCKET";
+
+/// The socket path: `override_path` (from [`SOCKET_ENV`]) if set — it must be absolute,
+/// otherwise `None` (never silently fall back to the real socket) — else [`socket_path`].
+pub fn resolve_socket_path(
+    override_path: Option<&OsStr>,
+    xdg_runtime_dir: Option<&OsStr>,
+) -> Option<PathBuf> {
+    match override_path {
+        Some(p) => Some(PathBuf::from(p)).filter(|p| p.is_absolute()),
+        None => socket_path(xdg_runtime_dir),
+    }
+}
+
+/// The socket path for this process's environment ([`SOCKET_ENV`], else `$XDG_RUNTIME_DIR`).
+pub fn default_socket_path() -> Option<PathBuf> {
+    resolve_socket_path(
+        std::env::var_os(SOCKET_ENV).as_deref(),
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+    )
+}
+
 /// Where an image comes from. JSON: `{"path": "/a.png"}`, `{"url": "https://…"}` or
 /// `{"base64": "iVBOR…"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,8 +133,9 @@ pub enum Request {
     SetSelection {
         ids: Vec<ItemId>,
     },
-    /// Fit these elements (all if empty) into the view.
-    FrameView {
+    /// Fit these elements (all if empty) into the window. (Old name: `frame_view`.)
+    #[serde(alias = "frame_view")]
+    View {
         #[serde(default)]
         ids: Vec<ItemId>,
     },
@@ -340,8 +365,7 @@ pub struct Client {
 impl Client {
     /// Connect to the socket of the running instance (`$XDG_RUNTIME_DIR`).
     pub fn connect_default() -> Result<Client, ClientError> {
-        let path = socket_path(std::env::var_os("XDG_RUNTIME_DIR").as_deref())
-            .ok_or(ClientError::NoRuntimeDir)?;
+        let path = default_socket_path().ok_or(ClientError::NoRuntimeDir)?;
         Client::connect(&path)
     }
 

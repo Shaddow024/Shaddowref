@@ -12,10 +12,11 @@
 //!   one `Replace`; `Escape` cancels. A tick callback keeps it in place while the view moves.
 
 use crate::canvas::CanvasWidget;
+use crate::features::text_style;
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 use gtk4 as gtk;
-use shaddowref_core::board::{Command, Item, ItemId};
+use shaddowref_core::board::{Command, FrameData, Item, ItemId, TextStyle};
 use shaddowref_core::camera::Camera;
 use shaddowref_core::config::Color;
 use shaddowref_core::geometry::{Rect, Vec2};
@@ -24,21 +25,22 @@ use shaddowref_core::shapes;
 use std::cell::Cell;
 
 /// Border width (pixels, at every zoom).
-const BORDER_PX: f32 = 2.0;
-/// Opacity of the fill, relative to the frame color.
-const FILL_ALPHA: f32 = 0.06;
-/// Title font size (pixels, at every zoom).
-const TITLE_PX: f64 = 13.0;
-/// Gap between the title and the top edge (pixels).
-const TITLE_GAP_PX: f64 = 1.0;
-/// Narrower frames (on screen) show no title.
-const MIN_TITLE_WIDTH_PX: f64 = 16.0;
+const BORDER_PX: f32 = 1.5;
+/// Corner radius (pixels, at every zoom).
+const RADIUS_PX: f32 = 8.0;
+/// The body: a dark translucent panel like a text note.
+const BODY_RGBA: (f32, f32, f32, f32) = (0.11, 0.11, 0.12, 0.45);
+/// The header band holding the title: a bit more opaque.
+const HEADER_RGBA: (f32, f32, f32, f32) = (0.08, 0.08, 0.09, 0.85);
+const TITLE_RGBA: (f32, f32, f32, f32) = (0.93, 0.93, 0.93, 1.0);
+/// Titles smaller than this on screen are skipped (zoomed far out).
+const MIN_TITLE_PX: f64 = 2.0;
+/// Horizontal padding of the title inside the header, relative to the title size.
+const TITLE_PAD_FACTOR: f64 = 0.5;
 /// Margin around the selection for a new frame (pixels).
 const MARGIN_PX: f64 = 32.0;
 /// Size of a new empty frame (pixels).
 const NEW_FRAME_PX: Vec2 = Vec2::new(400.0, 300.0);
-/// Horizontal padding inside the title editor (pixels); the text lines up with the label.
-const EDITOR_PAD_PX: f64 = 4.0;
 const MIN_EDITOR_WIDTH_PX: f64 = 160.0;
 const EDITOR_CLASS: &str = "shaddowref-frame-title";
 
@@ -76,15 +78,20 @@ fn grect(r: &Rect) -> graphene::Rect {
     )
 }
 
-/// The title laid out at the fixed screen size, ellipsized to `width` pixels.
-fn title_layout(title: &str, width: f64) -> pango::Layout {
+fn rgba4(c: (f32, f32, f32, f32)) -> gdk::RGBA {
+    gdk::RGBA::new(c.0, c.1, c.2, c.3)
+}
+
+/// The title laid out in `style` at `size_px`, ellipsized to `width` pixels.
+fn title_layout(title: &str, style: &TextStyle, size_px: f64, width: f64) -> pango::Layout {
     PANGO.with(|ctx| {
         let layout = pango::Layout::new(ctx);
-        let mut desc = ctx.font_description().unwrap_or_default();
-        desc.set_absolute_size(TITLE_PX * f64::from(pango::SCALE));
-        desc.set_weight(pango::Weight::Bold);
-        layout.set_font_description(Some(&desc));
-        layout.set_width((width * f64::from(pango::SCALE)).min(f64::from(i32::MAX)) as i32);
+        layout.set_font_description(Some(&text_style::font_description(style, size_px)));
+        if let Some(attrs) = text_style::attributes(style) {
+            layout.set_attributes(Some(&attrs));
+        }
+        layout
+            .set_width((width.max(1.0) * f64::from(pango::SCALE)).min(f64::from(i32::MAX)) as i32);
         layout.set_ellipsize(pango::EllipsizeMode::End);
         layout.set_single_paragraph_mode(true);
         layout.set_text(title);
@@ -92,35 +99,50 @@ fn title_layout(title: &str, width: f64) -> pango::Layout {
     })
 }
 
-/// Draw a frame item through `camera`: fill, border, and the title above the top-left edge.
+/// Screen rect of the header band of a frame drawn at screen rect `r`.
+fn header_screen_rect(frame: &FrameData, r: &Rect, zoom: f64) -> Rect {
+    shapes::header_rect(*r, frame.header_height() * zoom)
+}
+
+/// Draw a frame item through `camera`: a rounded panel with a header band holding the title.
 pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let Some(frame) = item.as_frame() else {
         return;
     };
+    let zoom = camera.zoom();
     let b = item.bounds();
-    let tl = camera.world_to_screen(b.min);
-    let r = Rect::from_origin_size(tl, b.size() * camera.zoom());
-    snapshot.append_color(&rgba(frame.color, FILL_ALPHA), &grect(&r));
-    // The border straddles the edge.
-    let half = f64::from(BORDER_PX) / 2.0;
-    let outer = shapes::frame_around(r, half);
-    snapshot.append_border(
-        &gsk::RoundedRect::from_rect(grect(&outer), 0.0),
-        &[BORDER_PX; 4],
-        &[rgba(frame.color, 1.0); 4],
+    let r = Rect::from_origin_size(camera.world_to_screen(b.min), b.size() * zoom);
+    let rounded = gsk::RoundedRect::from_rect(grect(&r), RADIUS_PX);
+    snapshot.push_rounded_clip(&rounded);
+    snapshot.append_color(&rgba4(BODY_RGBA), &grect(&r));
+    let header = header_screen_rect(frame, &r, zoom);
+    snapshot.append_color(&rgba4(HEADER_RGBA), &grect(&header));
+    // A line in the frame color separates the header from the body.
+    let line = Rect::from_origin_size(
+        Vec2::new(header.min.x, header.max.y - 1.0),
+        Vec2::new(header.width(), 1.0),
     );
-    if frame.title.is_empty() || r.width() < MIN_TITLE_WIDTH_PX {
+    snapshot.append_color(&rgba(frame.color, 0.8), &grect(&line));
+    snapshot.pop();
+    snapshot.append_border(&rounded, &[BORDER_PX; 4], &[rgba(frame.color, 0.9); 4]);
+
+    let style = item.text_style().unwrap_or_default();
+    let size_px = style.font_size * zoom;
+    if frame.title.is_empty() || size_px < MIN_TITLE_PX {
         return;
     }
-    let layout = title_layout(&frame.title, r.width());
+    let pad = style.font_size * TITLE_PAD_FACTOR * zoom;
+    let layout = title_layout(&frame.title, &style, size_px, header.width() - 2.0 * pad);
     let height = f64::from(layout.pixel_size().1);
+    snapshot.push_clip(&grect(&header));
     snapshot.save();
     snapshot.translate(&graphene::Point::new(
-        tl.x as f32,
-        (tl.y - half - TITLE_GAP_PX - height) as f32,
+        (header.min.x + pad) as f32,
+        (header.min.y + (header.height() - height) / 2.0) as f32,
     ));
-    snapshot.append_layout(&layout, &rgba(frame.color, 1.0));
+    snapshot.append_layout(&layout, &rgba4(TITLE_RGBA));
     snapshot.restore();
+    snapshot.pop();
 }
 
 // ---- creating ----
@@ -218,16 +240,23 @@ pub fn allocate_editor(canvas: &CanvasWidget) {
     if !entry.should_layout() {
         return;
     }
+    let Some(frame) = item.as_frame() else {
+        return;
+    };
+    let zoom = canvas.camera().zoom();
     let r = canvas.world_rect_to_screen(&item.bounds());
+    let header = header_screen_rect(frame, &r, zoom);
+    // The entry's font follows the frame's title style at the current zoom.
+    let style = item.text_style().unwrap_or_default();
+    EDITOR_CSS.with(|css| css.load_from_string(&editor_css(&style, style.font_size * zoom)));
+    let pad = style.font_size * TITLE_PAD_FACTOR * zoom;
     let (min_w, _, _, _) = entry.measure(gtk::Orientation::Horizontal, -1);
-    let w = (r.width() + 2.0 * EDITOR_PAD_PX)
-        .max(MIN_EDITOR_WIDTH_PX)
-        .round() as i32;
+    let w = (header.width() - pad).max(MIN_EDITOR_WIDTH_PX).round() as i32;
     let w = w.max(min_w);
     let (min_h, nat_h, _, _) = entry.measure(gtk::Orientation::Vertical, w);
-    let h = nat_h.max(min_h);
-    let x = (r.min.x - EDITOR_PAD_PX).round() as i32;
-    let y = (r.min.y - f64::from(BORDER_PX) / 2.0).round() as i32 - h;
+    let h = nat_h.max(min_h).max(header.height().round() as i32);
+    let x = (header.min.x + pad / 2.0).round() as i32;
+    let y = (header.min.y + (header.height() - f64::from(h)) / 2.0).round() as i32;
     entry.size_allocate(&gtk::Allocation::new(x, y, w, h), -1);
     if let Some(ed) = canvas.frame_title_editor().borrow().as_ref() {
         ed.allocated.set(Some(r));
@@ -257,14 +286,14 @@ fn sync(canvas: &CanvasWidget) {
     }
 }
 
-fn editor_css(color: Color) -> String {
-    let (r, g, b) = (color.r, color.g, color.b);
+fn editor_css(style: &TextStyle, size_px: f64) -> String {
+    let font = text_style::css_declarations(style, size_px);
     format!(
         "entry.{EDITOR_CLASS} {{
-            min-height: 0; margin: 0; padding: 1px {pad}px;
-            font-size: {TITLE_PX}px; font-weight: bold;
-            color: rgb({r}, {g}, {b}); caret-color: #eeeeee;
-            background: none; background-color: rgba(18, 18, 20, 0.92);
+            min-height: 0; margin: 0; padding: 0 {pad}px;
+            {font}
+            color: #eeeeee; caret-color: #eeeeee;
+            background: none; background-color: rgba(18, 18, 20, 0.95);
             border: 1px solid rgba(90, 150, 255, 0.9); border-radius: 3px;
             box-shadow: none; outline: none;
         }}
@@ -272,7 +301,7 @@ fn editor_css(color: Color) -> String {
         entry.{EDITOR_CLASS} > text selection {{
             background-color: rgba(90, 150, 255, 0.45); color: #ffffff;
         }}",
-        pad = EDITOR_PAD_PX - 1.0,
+        pad = (size_px * 0.15).round(),
     )
 }
 
@@ -290,8 +319,24 @@ fn install_editor_keys(canvas: &CanvasWidget, entry: &gtk::Entry) {
             return glib::Propagation::Stop;
         }
         let combo = crate::canvas::input::key_combo(ctrl, key, state);
-        if let Some((Action::SaveBoard | Action::SaveBoardAs, _)) = c.keymap().resolve(&combo) {
-            finish_editing(&c); // then the canvas runs the save
+        match c.keymap().resolve(&combo).map(|(a, _)| a) {
+            Some(Action::SaveBoard | Action::SaveBoardAs) => {
+                finish_editing(&c); // then the canvas runs the save
+            }
+            // Style the title: commits it first (see `text_style::update`).
+            Some(Action::ToggleBold) => {
+                text_style::toggle_bold(&c);
+                return glib::Propagation::Stop;
+            }
+            Some(Action::ToggleItalic) => {
+                text_style::toggle_italic(&c);
+                return glib::Propagation::Stop;
+            }
+            Some(Action::ToggleUnderline) => {
+                text_style::toggle_underline(&c);
+                return glib::Propagation::Stop;
+            }
+            _ => {}
         }
         glib::Propagation::Proceed
     });
@@ -311,7 +356,6 @@ pub fn edit_title(canvas: &CanvasWidget, id: ItemId) {
     // Started from a Space chord: the Space release goes to the entry.
     canvas.set_leader(shaddowref_core::leader::Leader::Idle);
 
-    EDITOR_CSS.with(|css| css.load_from_string(&editor_css(frame.color)));
     let entry = gtk::Entry::new();
     entry.add_css_class(EDITOR_CLASS);
     entry.set_has_frame(false);

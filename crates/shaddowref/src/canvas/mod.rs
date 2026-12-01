@@ -124,15 +124,6 @@ impl CanvasWidget {
         self.imp().keymap.borrow().clone()
     }
 
-    pub fn is_click_through(&self) -> bool {
-        self.imp().click_through.get()
-    }
-
-    pub fn set_click_through(&self, on: bool) {
-        self.imp().click_through.set(on);
-        self.queue_draw();
-    }
-
     /// The in-place note editor (`features::notes`), if a note is being edited.
     pub(crate) fn note_editor(
         &self,
@@ -281,7 +272,7 @@ impl CanvasWidget {
             Action::ZoomIn => self.zoom_at(self.zoom_anchor(), zoom),
             Action::ZoomOut => self.zoom_at(self.zoom_anchor(), 1.0 / zoom),
             Action::ZoomReset => self.reset_zoom(),
-            Action::FrameAll => self.frame_all(),
+            Action::ViewAll => self.frame_all(),
             Action::Paste => crate::import::paste(self),
             Action::ImportImages => crate::import::open_dialog(self),
             // Undo/redo while editing a note first commits the edit.
@@ -298,7 +289,7 @@ impl CanvasWidget {
             Action::ClearSelection => self.set_selection(Vec::new()),
             Action::BringToFront => self.bring_to_front(),
             Action::SendToBack => self.send_to_back(),
-            Action::FrameSelection => self.frame_selection(),
+            Action::ViewSelection => self.frame_selection(),
             Action::NewBoard => crate::document::spawn_new(self),
             Action::OpenBoard => crate::document::spawn_open(self),
             Action::OpenRecent => crate::document::spawn_open_recent(self),
@@ -311,7 +302,6 @@ impl CanvasWidget {
             Action::ResetCrop => crate::features::crop::reset(self),
             Action::Arrange => crate::features::arrange::run(self),
             Action::ExportPng => crate::features::export::run(self),
-            Action::ToggleClickThrough => crate::features::click_through::toggle(self),
             Action::AddNote => crate::features::notes::add(self),
             // Return: a lone selected frame gets its title edited, otherwise notes.
             Action::EditNote => {
@@ -319,8 +309,9 @@ impl CanvasWidget {
                     crate::features::notes::edit(self)
                 }
             }
-            Action::ToggleBold => crate::features::notes::toggle_bold(self),
-            Action::ToggleUnderline => crate::features::notes::toggle_underline(self),
+            Action::ToggleBold => crate::features::text_style::toggle_bold(self),
+            Action::ToggleUnderline => crate::features::text_style::toggle_underline(self),
+            Action::ToggleItalic => crate::features::text_style::toggle_italic(self),
             Action::ShowHelp => crate::features::help::show(self),
             Action::AddFrame => crate::features::frames::add(self),
             Action::ArrowTool => crate::features::arrows::start_tool(self),

@@ -14,7 +14,7 @@ struct Parts {
     file: gtk::Label,
     selection: gtk::Label,
     chips: gtk::Box,
-    note_controls: gtk::Box,
+    text_controls: gtk::Box,
 }
 
 pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
@@ -38,12 +38,12 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     bar.append(&selection);
 
     // Reserved slot for the notes feature (font size / bold / underline controls).
-    let note_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    note_controls.add_css_class("note-controls");
-    note_controls.set_widget_name("note-controls");
-    note_controls.set_visible(false);
-    crate::features::note_controls::populate(canvas, &note_controls);
-    bar.append(&note_controls);
+    let text_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    text_controls.add_css_class("text-controls");
+    text_controls.set_widget_name("text-controls");
+    text_controls.set_visible(false);
+    crate::features::text_controls::populate(canvas, &text_controls);
+    bar.append(&text_controls);
 
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     chips.add_css_class("chips");
@@ -76,7 +76,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
         file,
         selection,
         chips,
-        note_controls,
+        text_controls,
     };
     refresh(canvas, &parts);
 
@@ -86,10 +86,10 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
         parts.file.downgrade(),
         parts.selection.downgrade(),
         parts.chips.downgrade(),
-        parts.note_controls.downgrade(),
+        parts.text_controls.downgrade(),
     );
     canvas.connect_state_changed(move || {
-        let (Some(canvas), Some(file), Some(selection), Some(chips), Some(note_controls)) = (
+        let (Some(canvas), Some(file), Some(selection), Some(chips), Some(text_controls)) = (
             weak_canvas.upgrade(),
             weak.0.upgrade(),
             weak.1.upgrade(),
@@ -104,7 +104,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
                 file,
                 selection,
                 chips,
-                note_controls,
+                text_controls,
             },
         );
     });
@@ -139,14 +139,14 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         parts.chips.remove(&chip);
     }
     parts.selection.remove_css_class("dim");
-    parts
-        .note_controls
-        .set_visible(matches!(summary, SelectionSummary::Notes { .. }));
-    // While a note is edited, the controls show its uncommitted style.
-    crate::features::note_controls::sync(
-        &parts.note_controls,
-        &crate::features::note_controls::summary(canvas),
-    );
+    parts.text_controls.set_visible(matches!(
+        summary,
+        SelectionSummary::Notes { .. } | SelectionSummary::Frames { .. }
+    ));
+    // Notes and frames: font, size, B / I / U (of the note being edited, if any).
+    if let Some(style) = crate::features::text_style::summary(canvas) {
+        crate::features::text_controls::sync(&parts.text_controls, &style);
+    }
 
     match summary {
         SelectionSummary::Empty => {
@@ -179,7 +179,7 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         SelectionSummary::Notes { count, .. } => {
             parts.selection.set_text(&plural(count, "Note", "notes"));
         }
-        SelectionSummary::Frames { count, title } => {
+        SelectionSummary::Frames { count, title, .. } => {
             parts.selection.set_text(&plural(count, "Frame", "frames"));
             if let Some(title) = title.filter(|t| !t.is_empty()) {
                 add_chip(&parts.chips, &format!("“{title}”"), false);

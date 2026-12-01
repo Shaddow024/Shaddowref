@@ -129,6 +129,8 @@ mod tests {
             font_size: font,
             bold: false,
             underline: false,
+            font: None,
+            italic: false,
         }
     }
 

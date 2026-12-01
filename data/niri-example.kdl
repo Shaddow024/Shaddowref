@@ -7,10 +7,3 @@ window-rule {
     // opacity 0.95
 }
 
-// Toggle click-through mode in the running Shaddowref: a see-through overlay that ignores the
-// mouse, for tracing over another (tiled) window. Shaddowref must be floating to sit on top.
-// The window can't be focused by clicking while it's on, so use a key bind. Add to your `binds {}`:
-//
-// binds {
-//     Mod+Shift+T { spawn "shaddowref" "--click-through"; }
-// }

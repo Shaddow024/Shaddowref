@@ -4,9 +4,6 @@
 use crate::board::{Board, Item, ItemId};
 use crate::geometry::{Rect, Vec2};
 
-/// Height of a frame's title strip above its top edge, in hit tolerances
-/// (matches [`Item::hit`]).
-pub const TITLE_STRIP_TOLERANCES: f64 = 3.0;
 /// Arrowhead length, in line widths.
 pub const HEAD_LENGTH: f64 = 4.0;
 /// Arrowhead half-width (base center to a base corner), in line widths.
@@ -96,15 +93,12 @@ pub fn centered_rect(center: Vec2, size: Vec2) -> Rect {
     Rect::from_origin_size(center - size / 2.0, size)
 }
 
-/// The title strip of a frame with bounds `frame`: full width, [`TITLE_STRIP_TOLERANCES`]
-/// × `tolerance` high, directly above the top edge.
-pub fn title_strip(frame: Rect, tolerance: f64) -> Rect {
+/// The header band of a frame with bounds `frame`: full width, `header_height` high (capped
+/// at the frame's height), inside the top edge. The title is drawn there.
+pub fn header_rect(frame: Rect, header_height: f64) -> Rect {
     Rect {
-        min: Vec2::new(
-            frame.min.x,
-            frame.min.y - TITLE_STRIP_TOLERANCES * tolerance,
-        ),
-        max: Vec2::new(frame.max.x, frame.min.y),
+        min: frame.min,
+        max: Vec2::new(frame.max.x, frame.min.y + header_height.min(frame.height())),
     }
 }
 
@@ -230,14 +224,20 @@ mod tests {
     }
 
     #[test]
-    fn title_strip_matches_the_hit_test() {
+    fn header_rect_matches_the_hit_test() {
         let fr = rect(0.0, 100.0, 200.0, 100.0);
-        let tol = 2.0;
-        let strip = title_strip(fr, tol);
-        assert_eq!(strip, rect(0.0, 94.0, 200.0, 6.0));
         let frame = Item::frame(ItemId(1), fr, "T");
-        assert!(frame.hit(v(50.0, 94.5), tol), "top of the strip");
-        assert!(!frame.hit(v(50.0, 93.0), tol), "above the strip");
+        let h = frame.as_frame().unwrap().header_height();
+        let header = header_rect(fr, h);
+        assert_eq!(header, rect(0.0, 100.0, 200.0, h));
+        assert!(
+            frame.hit(v(50.0, 100.0 + h * 0.9), 0.5),
+            "inside the header"
+        );
+        assert!(
+            !frame.hit(v(50.0, 100.0 + h + 5.0), 0.5),
+            "below the header"
+        );
     }
 
     #[test]

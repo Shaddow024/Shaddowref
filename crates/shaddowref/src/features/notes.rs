@@ -7,7 +7,7 @@
 //!   goes through [`fitted`], which measures with Pango and stores the height in the same
 //!   `Command`. The pure rules (padding, minimums, font steps) are in
 //!   `shaddowref_core::notes`.
-//! - Editing (`Enter`, double-click, or right after `Space m`) puts a `gtk::TextView` over the
+//! - Editing (`Enter`, double-click, or right after `Space t`) puts a `gtk::TextView` over the
 //!   note as a child of the canvas. It is allocated at the note's *world* size with a
 //!   scale transform, so its wrapping matches the rendered text; a tick callback keeps it in
 //!   place while the camera moves. Edits (text and style toggles) are kept in the editor and
@@ -16,6 +16,7 @@
 //!   A new note that ends empty is never added at all.
 
 use crate::canvas::CanvasWidget;
+use crate::features::text_style;
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 use gtk4 as gtk;
@@ -62,20 +63,13 @@ thread_local! {
 fn layout(note: &NoteData) -> pango::Layout {
     PANGO.with(|ctx| {
         let layout = pango::Layout::new(ctx);
-        let mut desc = ctx.font_description().unwrap_or_default();
-        desc.set_absolute_size(note.font_size * f64::from(pango::SCALE));
-        desc.set_weight(if note.bold {
-            pango::Weight::Bold
-        } else {
-            pango::Weight::Normal
-        });
+        let style = text_style::note_style(note);
+        let desc = text_style::font_description(&style, note.font_size);
         layout.set_font_description(Some(&desc));
         let width = rules::content_width(note) * f64::from(pango::SCALE);
         layout.set_width(width.min(f64::from(i32::MAX)) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
-        if note.underline {
-            let attrs = pango::AttrList::new();
-            attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
+        if let Some(attrs) = text_style::attributes(&style) {
             layout.set_attributes(Some(&attrs));
         }
         layout.set_text(&note.text);
@@ -307,8 +301,7 @@ fn sync(canvas: &CanvasWidget) {
 }
 
 fn editor_css(note: &NoteData) -> String {
-    let weight = if note.bold { 700 } else { 400 };
-    let size = note.font_size;
+    let font = text_style::css_declarations(&text_style::note_style(note), note.font_size);
     format!(
         "textview.{EDITOR_CLASS}, textview.{EDITOR_CLASS} > text {{
             background: none; background-color: transparent;
@@ -316,7 +309,7 @@ fn editor_css(note: &NoteData) -> String {
         }}
         textview.{EDITOR_CLASS} {{
             border: none; outline: none; box-shadow: none; padding: 0;
-            font-size: {size}px; font-weight: {weight};
+            {font}
         }}
         textview.{EDITOR_CLASS} > text selection {{
             background-color: rgba(90, 150, 255, 0.45); color: #ffffff;
@@ -395,8 +388,9 @@ fn install_editor_keys(canvas: &CanvasWidget, view: &gtk::TextView) {
         }
         let resolved = c.keymap().resolve(&combo).map(|(a, _)| a);
         match resolved {
-            Some(Action::ToggleBold) => toggle_bold(&c),
-            Some(Action::ToggleUnderline) => toggle_underline(&c),
+            Some(Action::ToggleBold) => text_style::toggle_bold(&c),
+            Some(Action::ToggleUnderline) => text_style::toggle_underline(&c),
+            Some(Action::ToggleItalic) => text_style::toggle_italic(&c),
             Some(Action::SaveBoard | Action::SaveBoardAs) => {
                 finish_editing(&c);
                 return glib::Propagation::Proceed; // the canvas runs the save
@@ -522,7 +516,7 @@ pub fn edit_item(canvas: &CanvasWidget, id: ItemId) {
     start_editing(canvas, id, false, item.position, data);
 }
 
-/// Space m: a new note at the pointer (or the view center), edited right away. It is only
+/// Space t: a new note at the pointer (or the view center), edited right away. It is only
 /// added to the board when editing ends with some text.
 pub fn add(canvas: &CanvasWidget) {
     finish_editing(canvas);
@@ -535,6 +529,8 @@ pub fn add(canvas: &CanvasWidget) {
         font_size,
         bold: false,
         underline: false,
+        italic: false,
+        font: None,
     };
     canvas.set_selection(Vec::new());
     start_editing(canvas, id, true, position, data);
@@ -548,11 +544,11 @@ pub fn edit(canvas: &CanvasWidget) {
     }
 }
 
-// ---- styling (selected notes, or the note being edited) ----
+// ---- styling the note being edited (see `features::text_style`) ----
 
-/// Change the edited note if editing, else every selected note (one undo step). Heights are
-/// re-fitted.
-fn update_notes(canvas: &CanvasWidget, f: impl Fn(&mut NoteData)) {
+/// If a note is being edited, change its (uncommitted) data with `f`, re-fit it and restyle
+/// the editor, then return true. Returns false when no note is being edited.
+pub fn update_editor(canvas: &CanvasWidget, f: impl Fn(&mut NoteData)) -> bool {
     let edited = {
         let mut ed = canvas.note_editor().borrow_mut();
         ed.as_mut().map(|ed| {
@@ -561,72 +557,12 @@ fn update_notes(canvas: &CanvasWidget, f: impl Fn(&mut NoteData)) {
             (ed.view.clone(), ed.data.clone())
         })
     };
-    if let Some((view, data)) = edited {
-        style_view(&view, &data);
-        canvas.queue_allocate();
-        canvas.queue_draw();
-        canvas.notify_state_changed(); // the info bar shows the edited note's style
-        return;
-    }
-    canvas.update_selected(|it| {
-        let mut it = it.clone();
-        if let Some(d) = it.as_note_mut() {
-            f(d);
-            *d = fitted_note(d);
-        }
-        it
-    });
-    canvas.notify_state_changed();
-}
-
-/// The notes a style toggle looks at: the edited one, or the selected ones.
-fn targets(canvas: &CanvasWidget) -> Vec<NoteData> {
-    if let Some(ed) = canvas.note_editor().borrow().as_ref() {
-        return vec![ed.data.clone()];
-    }
-    canvas
-        .selection()
-        .into_iter()
-        .filter_map(|id| canvas.item(id))
-        .filter_map(|it| it.as_note().cloned())
-        .collect()
-}
-
-/// Ctrl+B: bold on for all target notes if any is not bold, else off.
-pub fn toggle_bold(canvas: &CanvasWidget) {
-    if let Some(on) = rules::toggle_target(targets(canvas).iter().map(|n| n.bold)) {
-        set_bold(canvas, on);
-    }
-}
-
-/// Ctrl+U: underline on for all target notes if any is not underlined, else off.
-pub fn toggle_underline(canvas: &CanvasWidget) {
-    if let Some(on) = rules::toggle_target(targets(canvas).iter().map(|n| n.underline)) {
-        set_underline(canvas, on);
-    }
-}
-
-/// Set bold on the selected notes (or the note being edited).
-pub fn set_bold(canvas: &CanvasWidget, on: bool) {
-    update_notes(canvas, |d| d.bold = on);
-}
-
-/// Set underline on the selected notes (or the note being edited).
-pub fn set_underline(canvas: &CanvasWidget, on: bool) {
-    update_notes(canvas, |d| d.underline = on);
-}
-
-/// Set the font size (world units, clamped) of the selected notes (or the note being edited).
-pub fn set_font_size(canvas: &CanvasWidget, size: f64) {
-    let size = rules::clamp_font_size(size);
-    update_notes(canvas, |d| d.font_size = size);
-}
-
-/// Move the font size of each selected note (or the note being edited) `delta_steps` steps
-/// along `shaddowref_core::notes::FONT_SIZE_STEPS`.
-#[allow(dead_code)] // kept for font-size hotkeys
-pub fn step_font_size(canvas: &CanvasWidget, delta_steps: i32) {
-    update_notes(canvas, |d| {
-        d.font_size = rules::step_font_size(d.font_size, delta_steps);
-    });
+    let Some((view, data)) = edited else {
+        return false;
+    };
+    style_view(&view, &data);
+    canvas.queue_allocate();
+    canvas.queue_draw();
+    canvas.notify_state_changed(); // the info bar shows the edited note's style
+    true
 }

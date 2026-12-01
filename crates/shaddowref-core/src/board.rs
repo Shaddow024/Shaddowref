@@ -73,11 +73,59 @@ pub struct FrameData {
     pub title: String,
     #[serde(default = "FrameData::default_color")]
     pub color: Color,
+    /// Font family of the title; `None` = the default font.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Title font size in world units.
+    #[serde(default = "FrameData::default_title_font_size")]
+    pub title_font_size: f64,
+    #[serde(default)]
+    pub title_bold: bool,
+    #[serde(default)]
+    pub title_italic: bool,
+    #[serde(default)]
+    pub title_underline: bool,
+}
+
+/// Font and emphasis of a text element (a note's text or a frame's title).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStyle {
+    /// World units (= pixels at 100% zoom).
+    pub font_size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// Font family; `None` = the default font.
+    pub font: Option<String>,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_size: NoteData::DEFAULT_FONT_SIZE,
+            bold: false,
+            italic: false,
+            underline: false,
+            font: None,
+        }
+    }
 }
 
 impl FrameData {
+    /// The header band (inside the top edge) is this many times the title font size high.
+    pub const HEADER_FACTOR: f64 = 1.8;
+
     pub fn default_color() -> Color {
         Color::rgb(0x8a, 0x8a, 0x8a)
+    }
+
+    pub fn default_title_font_size() -> f64 {
+        NoteData::DEFAULT_FONT_SIZE
+    }
+
+    /// Height (world units) of the header band holding the title, inside the top edge.
+    pub fn header_height(&self) -> f64 {
+        self.title_font_size * Self::HEADER_FACTOR
     }
 }
 
@@ -128,6 +176,17 @@ pub struct NoteData {
     pub bold: bool,
     #[serde(default)]
     pub underline: bool,
+    #[serde(default)]
+    pub italic: bool,
+    /// Font family (e.g. "Inter"); `None` = the default font.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+}
+
+/// A font family name is valid if it's absent (default font) or a short, non-blank name.
+pub fn font_name_is_valid(font: &Option<String>) -> bool {
+    font.as_ref()
+        .is_none_or(|f| !f.trim().is_empty() && f.len() <= 200 && !f.chars().any(char::is_control))
 }
 
 impl NoteData {
@@ -140,6 +199,7 @@ impl NoteData {
         positive(self.size.x)
             && positive(self.size.y)
             && (Self::MIN_FONT_SIZE..=Self::MAX_FONT_SIZE).contains(&self.font_size)
+            && font_name_is_valid(&self.font)
     }
 }
 
@@ -234,6 +294,8 @@ impl Item {
                 font_size: NoteData::DEFAULT_FONT_SIZE,
                 bold: false,
                 underline: false,
+                font: None,
+                italic: false,
             }),
         }
     }
@@ -247,6 +309,11 @@ impl Item {
                 size: rect.size(),
                 title: title.into(),
                 color: FrameData::default_color(),
+                font: None,
+                title_font_size: FrameData::default_title_font_size(),
+                title_bold: false,
+                title_italic: false,
+                title_underline: false,
             }),
         }
     }
@@ -271,6 +338,51 @@ impl Item {
     pub fn arrow_points(&self) -> Option<(Vec2, Vec2)> {
         self.as_arrow()
             .map(|a| (self.position + a.from, self.position + a.to))
+    }
+
+    /// Font and emphasis of the element's text (note text, frame title); `None` for
+    /// elements without text.
+    pub fn text_style(&self) -> Option<TextStyle> {
+        match &self.kind {
+            ItemKind::Note(n) => Some(TextStyle {
+                font_size: n.font_size,
+                bold: n.bold,
+                italic: n.italic,
+                underline: n.underline,
+                font: n.font.clone(),
+            }),
+            ItemKind::Frame(f) => Some(TextStyle {
+                font_size: f.title_font_size,
+                bold: f.title_bold,
+                italic: f.title_italic,
+                underline: f.title_underline,
+                font: f.font.clone(),
+            }),
+            ItemKind::Image(_) | ItemKind::Arrow(_) => None,
+        }
+    }
+
+    /// The element with its text style replaced (unchanged for elements without text).
+    pub fn with_text_style(&self, style: &TextStyle) -> Item {
+        let mut it = self.clone();
+        match &mut it.kind {
+            ItemKind::Note(n) => {
+                n.font_size = style.font_size;
+                n.bold = style.bold;
+                n.italic = style.italic;
+                n.underline = style.underline;
+                n.font = style.font.clone();
+            }
+            ItemKind::Frame(f) => {
+                f.title_font_size = style.font_size;
+                f.title_bold = style.bold;
+                f.title_italic = style.italic;
+                f.title_underline = style.underline;
+                f.font = style.font.clone();
+            }
+            ItemKind::Image(_) | ItemKind::Arrow(_) => {}
+        }
+        it
     }
 
     pub fn element_type(&self) -> ElementType {
@@ -330,10 +442,13 @@ impl Item {
                 };
                 let on_border = outer.contains(p)
                     && !(inner.width() > 0.0 && inner.height() > 0.0 && inner.contains(p));
-                // The title is drawn just above the top edge.
-                let title_strip =
-                    p.x >= b.min.x && p.x <= b.max.x && p.y <= b.min.y && p.y >= b.min.y - 3.0 * t;
-                on_border || title_strip
+                // The title sits in a header band inside the top edge.
+                let header = match &self.kind {
+                    ItemKind::Frame(f) => f.header_height().min(b.height()),
+                    _ => 0.0,
+                };
+                let in_header = b.contains(p) && p.y <= b.min.y + header;
+                on_border || in_header
             }
             ItemKind::Arrow(a) => {
                 let (from, to) = (self.position + a.from, self.position + a.to);
@@ -393,7 +508,13 @@ impl Item {
                 ItemKind::Image(d) => d.is_valid(),
                 ItemKind::Note(d) => d.is_valid(),
                 ItemKind::Frame(d) => {
-                    d.size.x.is_finite() && d.size.y.is_finite() && d.size.x > 0.0 && d.size.y > 0.0
+                    d.size.x.is_finite()
+                        && d.size.y.is_finite()
+                        && d.size.x > 0.0
+                        && d.size.y > 0.0
+                        && font_name_is_valid(&d.font)
+                        && (NoteData::MIN_FONT_SIZE..=NoteData::MAX_FONT_SIZE)
+                            .contains(&d.title_font_size)
                 }
                 ItemKind::Arrow(d) => {
                     let finite = [d.from.x, d.from.y, d.to.x, d.to.y]
@@ -1277,25 +1398,75 @@ mod tests {
     }
 
     #[test]
-    fn frame_is_hit_on_border_and_title_strip_not_inside() {
-        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 100.0, 100.0), "T");
+    fn frame_is_hit_on_border_and_header_not_inside() {
+        let f = Item::frame(ItemId(1), rect(0.0, 0.0, 300.0, 300.0), "T");
+        let header = f.as_frame().unwrap().header_height();
+        assert!(header > 0.0);
         let tol = 2.0;
-        assert!(f.hit(Vec2::new(50.0, 1.0), tol), "top edge");
-        assert!(f.hit(Vec2::new(99.0, 50.0), tol), "right edge");
+        assert!(f.hit(Vec2::new(150.0, 1.0), tol), "top edge");
+        assert!(f.hit(Vec2::new(299.0, 150.0), tol), "right edge");
         assert!(
-            f.hit(Vec2::new(50.0, 101.5), tol),
+            f.hit(Vec2::new(150.0, 301.5), tol),
             "just outside bottom edge"
         );
         assert!(
-            f.hit(Vec2::new(20.0, -4.0), tol),
-            "title strip above the top edge"
+            f.hit(Vec2::new(20.0, header * 0.5), tol),
+            "inside the header band"
         );
         assert!(
-            !f.hit(Vec2::new(50.0, 50.0), tol),
-            "inside goes to the contents"
+            !f.hit(Vec2::new(150.0, header + 20.0), tol),
+            "below the header: the contents"
         );
-        assert!(!f.hit(Vec2::new(50.0, -20.0), tol), "far above");
-        assert!(!f.hit(Vec2::new(150.0, 50.0), tol), "outside");
+        assert!(!f.hit(Vec2::new(150.0, -20.0), tol), "above the frame");
+        assert!(!f.hit(Vec2::new(400.0, 150.0), tol), "outside");
+    }
+
+    #[test]
+    fn frame_header_grows_with_title_size() {
+        let mut f = Item::frame(ItemId(1), rect(0.0, 0.0, 300.0, 300.0), "T");
+        let small = f.as_frame().unwrap().header_height();
+        f.as_frame_mut().unwrap().title_font_size = 48.0;
+        assert!(f.as_frame().unwrap().header_height() > small);
+        assert!(f.is_valid());
+        f.as_frame_mut().unwrap().title_font_size = 0.5;
+        assert!(!f.is_valid(), "title size out of range");
+    }
+
+    #[test]
+    fn text_style_round_trips_for_notes_and_frames() {
+        let style = TextStyle {
+            font_size: 40.0,
+            bold: true,
+            italic: true,
+            underline: false,
+            font: Some("Inter".into()),
+        };
+        let n = Item::note(ItemId(1), Vec2::ZERO, "t", Vec2::new(100.0, 30.0));
+        assert_eq!(n.text_style(), Some(TextStyle::default()));
+        let n2 = n.with_text_style(&style);
+        assert_eq!(n2.text_style(), Some(style.clone()));
+        assert!(n2.as_note().unwrap().italic);
+        let f = Item::frame(ItemId(2), rect(0.0, 0.0, 10.0, 10.0), "T");
+        let f2 = f.with_text_style(&style);
+        assert_eq!(f2.text_style(), Some(style.clone()));
+        assert_eq!(f2.as_frame().unwrap().title_font_size, 40.0);
+        let img = Item::image(
+            ItemId(3),
+            AssetId::from_bytes(b"x"),
+            Vec2::ZERO,
+            Vec2::new(1.0, 1.0),
+        );
+        assert_eq!(img.text_style(), None);
+        assert_eq!(
+            img.with_text_style(&style),
+            img,
+            "images have no text style"
+        );
+        // Old frames/notes without the new fields load with defaults.
+        let json =
+            r#"{"id":4,"position":{"x":0.0,"y":0.0},"type":"frame","size":{"x":5.0,"y":5.0}}"#;
+        let it: Item = serde_json::from_str(json).unwrap();
+        assert_eq!(it.text_style(), Some(TextStyle::default()));
     }
 
     #[test]
@@ -1461,6 +1632,29 @@ mod tests {
         d.to = Vec2::new(-100.0, 50.0);
         assert_eq!(a.bounds(), rect(-100.0, 0.0, 100.0, 50.0));
         assert!(a.selected_by_rect(&rect(-101.0, -1.0, 102.0, 52.0)));
+    }
+
+    #[test]
+    fn fonts_are_optional_and_validated() {
+        let mut n = Item::note(ItemId(1), Vec2::ZERO, "t", Vec2::new(100.0, 30.0));
+        assert_eq!(n.as_note().unwrap().font, None, "default font");
+        n.as_note_mut().unwrap().font = Some("Inter".into());
+        assert!(n.is_valid());
+        n.as_note_mut().unwrap().font = Some(String::new());
+        assert!(!n.is_valid(), "empty family name");
+        n.as_note_mut().unwrap().font = Some("x".repeat(300));
+        assert!(!n.is_valid(), "absurdly long family name");
+        let mut f = Item::frame(ItemId(2), rect(0.0, 0.0, 10.0, 10.0), "T");
+        assert_eq!(f.as_frame().unwrap().font, None);
+        f.as_frame_mut().unwrap().font = Some(" ".into());
+        assert!(!f.is_valid(), "blank family name");
+        // Older files without the field load with the default font.
+        let json = r#"{"id":3,"position":{"x":0.0,"y":0.0},"type":"note","text":"a","size":{"x":10.0,"y":10.0},"font_size":24.0}"#;
+        let it: Item = serde_json::from_str(json).unwrap();
+        assert_eq!(it.as_note().unwrap().font, None);
+        // The default isn't written out.
+        let out = serde_json::to_string(&it).unwrap();
+        assert!(!out.contains("font\""), "{out}");
     }
 
     // ---- queries ----

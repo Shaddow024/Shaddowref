@@ -36,29 +36,6 @@ fn grect(r: &Rect) -> graphene::Rect {
     )
 }
 
-/// A small pill in the top-left corner saying that click-through is on and how to leave it.
-fn draw_click_through_hint(widget: &super::CanvasWidget, snapshot: &gtk::Snapshot) {
-    let layout = widget.create_pango_layout(Some(
-        "Click-through on — Space t (when focused) or `shaddowref --click-through` to turn off",
-    ));
-    let (w, h) = layout.pixel_size();
-    let (pad_x, pad_y, margin) = (10.0_f32, 5.0_f32, 12.0_f32);
-    let pill = graphene::Rect::new(
-        margin,
-        margin,
-        w as f32 + 2.0 * pad_x,
-        h as f32 + 2.0 * pad_y,
-    );
-    let rounded = gsk::RoundedRect::from_rect(pill, pill.height() / 2.0);
-    snapshot.push_rounded_clip(&rounded);
-    snapshot.append_color(&gdk::RGBA::new(0.1, 0.1, 0.12, 0.85), &pill);
-    snapshot.pop();
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(margin + pad_x, margin + pad_y));
-    snapshot.append_layout(&layout, &gdk::RGBA::new(0.95, 0.85, 0.6, 1.0));
-    snapshot.restore();
-}
-
 fn outline(snapshot: &gtk::Snapshot, r: &Rect, width: f32, color: gdk::RGBA) {
     snapshot.append_border(
         &gsk::RoundedRect::from_rect(grect(r), 0.0),
@@ -108,8 +85,6 @@ pub struct CanvasWidget {
     pub saving: Cell<bool>,
     /// This process wrote or restored the recovery file, so it may overwrite/delete it.
     pub owns_recovery: Cell<bool>,
-    /// Click-through mode: no background, translucent images, hint shown.
-    pub click_through: Cell<bool>,
     /// Called after anything the info bar shows may have changed (see `connect_state_changed`).
     pub state_listeners: RefCell<Vec<Box<dyn Fn()>>>,
     pub config: RefCell<Config>,
@@ -219,16 +194,10 @@ impl WidgetImpl for CanvasWidget {
         let crop = obj.crop_session();
         let config = self.config.borrow();
 
-        let click_through = self.click_through.get();
-        if click_through {
-            // See-through: no background, and everything on the board drawn translucent.
-            snapshot.push_opacity(config.canvas.click_through_opacity);
-        } else {
-            snapshot.append_color(
-                &rgba(config.canvas.background),
-                &graphene::Rect::new(0.0, 0.0, viewport.x as f32, viewport.y as f32),
-            );
-        }
+        snapshot.append_color(
+            &rgba(config.canvas.background),
+            &graphene::Rect::new(0.0, 0.0, viewport.x as f32, viewport.y as f32),
+        );
 
         let filter = if config.canvas.smooth_scaling {
             gsk::ScalingFilter::Trilinear
@@ -397,11 +366,6 @@ impl WidgetImpl for CanvasWidget {
         }
         if let Some(entry) = crate::features::frames::editor_widget(&obj) {
             obj.snapshot_child(&entry, snapshot);
-        }
-
-        if click_through {
-            snapshot.pop();
-            draw_click_through_hint(&obj, snapshot);
         }
 
         if let Some(menu) = self.menu.borrow().as_ref() {

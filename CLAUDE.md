@@ -106,7 +106,10 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - **TDD for `shaddowref-core`** and other pure logic (decode, format, commands): write failing tests first, then implement.
 - The GTK layer (rendering, gestures, DnD) is kept thin and verified by running the app.
   **The app is single-instance:** if the user has it open, launching it again forwards the files to their window.
-  For test runs always use `SHADDOWREF_NON_UNIQUE=1` to get a separate process.
+  For test runs always use `SHADDOWREF_NON_UNIQUE=1` to get a separate process **and**
+  `SHADDOWREF_SOCKET=$XDG_RUNTIME_DIR/shaddowref-test.sock` for the test app *and every* `--ipc`/MCP call.
+  Without the socket override, IPC commands go to the user's own running instance and edit their board
+  (this happened once). A non-unique instance never takes over a socket another process serves.
   `cargo test`/`clippy` don't rebuild the app binary, so run `cargo build` before a visual check.
 - Screenshot recipe on niri. Pick the window **by PID**, because the user may have their own instance open:
   ```sh
@@ -140,7 +143,7 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M4 persistence: `.shref` save/load, autosave, open from CLI
 - [x] M5 IPC: socket server + `shaddowref-ipc`
 - [x] M6 MCP bridge: `shaddowref-mcp`
-- [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, click-through mode, export PNG
+- [x] M7 v2: rotate/flip/crop, grayscale, auto-arrange, export PNG (click-through mode was removed again)
 - [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay
 - [x] Frames and arrows (new `ItemKind` variants)
 - [ ] M8 packaging: .desktop, icon, niri snippet, optional Flatpak

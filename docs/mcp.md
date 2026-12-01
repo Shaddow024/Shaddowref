@@ -75,7 +75,7 @@ Logs go to stderr; set `RUST_LOG=shaddowref_mcp=debug` (or `rmcp=debug`) for mor
 | `delete_elements(ids)` | Delete elements |
 | `get_selection` | Ids selected in the app |
 | `select(ids)` | Select elements (empty clears) |
-| `frame_view(ids?)` | Fit elements (or everything) into the window |
+| `view(ids?)` | Fit elements (or everything) into the window |
 | `arrange(ids?)` | Auto-arrange elements (or everything) |
 | `undo`, `redo` | Undo / redo the last change |
 | `save_board(path?)` | Save as `.shref` (to the current file if no path) |
