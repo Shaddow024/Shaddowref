@@ -1,17 +1,19 @@
 //! Duplicating elements (`ctrl+d`), as one undo step.
 //!
-//! - A selected frame brings its members (like moving it does, see
-//!   [`drag_targets`](crate::shapes::drag_targets)).
+//! - A selected frame brings everything inside it, nested frames included (like moving it
+//!   does, see [`drag_targets`](crate::shapes::drag_targets)).
 //! - The copies get fresh ids and are offset by a small world `offset` so they're visible.
 //! - Stacking: copies of frames go right above their originals (frames stay at the back, behind
 //!   other elements); every other copy goes on top of everything, in its original's relative order.
-//! - Membership: a copy of a member of a duplicated frame belongs to the frame's copy. A copy
-//!   whose frame was *not* duplicated stays in that (original) frame, which grows to fit it.
+//! - Membership: a copy of a member of a duplicated frame belongs to the frame's copy (so a
+//!   nested subtree is copied with its structure). A copy whose frame was *not* duplicated
+//!   stays in that (original) frame, which grows to fit it, and so do its ancestors.
+//!   Copies of nested frames end up above their parents' copies, as frames must.
 //! - Arrows aren't attached to elements, so they're copied as they are.
 //! - Images keep their file name; `added` is set to `now`, since the copy was added now.
 
 use crate::board::{Board, Command, Item, ItemId};
-use crate::frames::{expanded, live_frame};
+use crate::frames::{grow_to_fit, live_frame};
 use crate::geometry::Vec2;
 use std::collections::{HashMap, HashSet};
 
@@ -112,19 +114,9 @@ pub fn duplicate(
             frames.push(f);
         }
     }
-    let grown: Vec<Item> = frames
-        .iter()
-        .filter_map(|&f| {
-            let frame = sim.item(f)?;
-            let content = sim.bounds_of(&sim.contents_of_frame(f))?;
-            let g = expanded(frame, content);
-            (g != *frame).then_some(g)
-        })
-        .collect();
-    let command = if grown.is_empty() {
-        insert
-    } else {
-        Command::Batch(vec![insert, Command::Replace(grown)])
+    let command = match grow_to_fit(&mut sim, &frames) {
+        None => insert,
+        Some(grown) => Command::Batch(vec![insert, grown]),
     };
     Some(Duplication { command, copies })
 }
@@ -256,6 +248,33 @@ mod tests {
         let inv = b.apply(d.command).unwrap();
         b.apply(inv).unwrap();
         assert_eq!(b.items(), board.items());
+    }
+
+    #[test]
+    fn duplicating_a_nested_frame_copies_its_subtree_and_grows_the_ancestors() {
+        let r = |x: f64, w: f64| Rect::from_origin_size(Vec2::new(x, -100.0), Vec2::new(w, 300.0));
+        // 1 ⊃ 2 ⊃ 3 (frames), image 4 in 3.
+        let board = Board::from_items(vec![
+            frame(1, r(-200.0, 600.0)),
+            member(frame(2, r(-150.0, 300.0)), 1),
+            member(frame(3, r(-100.0, 150.0)), 2),
+            member(image(4, 0.0), 3),
+        ])
+        .unwrap();
+        let (out, copies) = run(&board, &[2]).unwrap();
+        assert_eq!(copies.len(), 3, "frames 2, 3 and image 4");
+        // Copies: 2 → 5, 3 → 6, 4 → 7. The copy of 2 stays in 1; the rest are remapped.
+        assert_eq!(out.item(ItemId(5)).unwrap().frame, Some(ItemId(1)));
+        assert_eq!(out.item(ItemId(6)).unwrap().frame, Some(ItemId(5)));
+        assert_eq!(out.item(ItemId(7)).unwrap().frame, Some(ItemId(6)));
+        // Every frame is above its parent.
+        assert_eq!(crate::frames::order_frames_above_parents(&out), None);
+        let fb = out.item(ItemId(1)).unwrap().bounds();
+        let cb = out.item(ItemId(5)).unwrap().bounds();
+        assert!(
+            fb.contains(cb.min) && fb.contains(cb.max),
+            "1 grew around the copy"
+        );
     }
 
     #[test]

@@ -73,7 +73,7 @@ Logs go to stderr; set `RUST_LOG=shaddowref_mcp=debug` (or `rmcp=debug`) for mor
 | `add_frame(title?, around? \| x, y, width, height)` | Add a frame around elements or covering a rectangle |
 | `add_arrow(from_x, from_y, to_x, to_y)` | Add an arrow (head at `to`) |
 | `update_elements(elements)` | Replace elements with edited JSON (from `list_elements`) |
-| `move_elements(ids, dx, dy)` | Move elements |
+| `move_elements(ids, dx, dy)` | Move elements (a frame moves everything inside it) |
 | `delete_elements(ids)` | Delete elements |
 | `get_selection` | Ids selected in the app |
 | `select(ids)` | Select elements (empty clears) |
@@ -113,4 +113,7 @@ Frames group elements like frames in Blender's node editor: an element's `frame`
 `list_elements` output) is the id of the frame it belongs to. `add_frame` with `around` makes those
 elements members and fits the frame around them; moving a frame in the app moves its members;
 `arrange` with only frame ids arranges each frame's members inside it. To change membership, set
-`frame` (or remove it) with `update_elements`.
+`frame` (or remove it) with `update_elements`. Frames nest: a frame's `frame` can be another frame
+(never itself or one of its own nested frames: that's rejected). `add_frame` `around` frames makes
+the new frame their parent; `move_elements` on a frame moves everything inside it; deleting a frame
+moves its members up to its parent frame.

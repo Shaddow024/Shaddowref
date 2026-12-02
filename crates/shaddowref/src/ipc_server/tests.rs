@@ -174,6 +174,30 @@ fn screenshot_size_defaults_and_caps() {
 }
 
 #[test]
+fn update_rejects_membership_cycles_and_keeps_frames_above_parents() {
+    let frame = |id: u64, parent: Option<u64>| {
+        let mut f = Item::frame(ItemId(id), rect(0.0, 0.0, 100.0, 100.0), "");
+        f.frame = parent.map(ItemId);
+        f
+    };
+    // 2 is below 1 in z-order; nesting 2 in 1 also raises it above 1.
+    let items = vec![frame(2, None), frame(1, None)];
+    let cmd = update_command(&items, vec![frame(2, Some(1))]).unwrap();
+    let mut board = Board::from_items(items.clone()).unwrap();
+    board.apply(cmd).unwrap();
+    let order: Vec<u64> = board.items().iter().map(|i| i.id.0).collect();
+    assert_eq!(order, vec![1, 2]);
+    // 1 can't then join 2 (its own member), nor can a frame join itself.
+    let nested = board.items().to_vec();
+    for bad in [frame(1, Some(2)), frame(2, Some(2))] {
+        assert_eq!(
+            update_command(&nested, vec![bad]).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+    }
+}
+
+#[test]
 fn check_command_maps_board_errors() {
     let items = sample_items();
     let ok = Command::Move {

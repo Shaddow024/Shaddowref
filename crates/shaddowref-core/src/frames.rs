@@ -1,9 +1,15 @@
 //! Frames that work like Blender's node-editor frames: elements are *members* of a frame
 //! (`Item::frame`), the frame moves its members along and grows to fit them, and dragging
 //! elements onto a frame adds them to it.
+//!
+//! Frames nest: a frame can be a member of another frame (never of itself or of one of its
+//! own descendants, which `Board::apply` enforces). Moving a frame moves its whole subtree,
+//! a growing frame grows its ancestors, every frame is drawn above its parent
+//! ([`order_frames_above_parents`]), and the box shade alternates by depth ([`box_shade`]).
 
 use crate::board::{Board, Command, FrameData, Item, ItemId};
 use crate::geometry::{Rect, Vec2};
+use std::collections::{HashMap, HashSet};
 
 /// Space between a frame's edge and its members, in world units (scales with the title).
 pub fn padding(f: &FrameData) -> f64 {
@@ -51,6 +57,191 @@ pub fn live_frame(board: &Board, item: &Item) -> Option<ItemId> {
         .filter(|&f| f != item.id && board.item(f).is_some_and(|i| i.as_frame().is_some()))
 }
 
+/// Every element's live frame (see [`live_frame`]), in one pass.
+fn parents(board: &Board) -> HashMap<ItemId, ItemId> {
+    let frames: HashSet<ItemId> = board
+        .items()
+        .iter()
+        .filter(|i| i.as_frame().is_some())
+        .map(|i| i.id)
+        .collect();
+    board
+        .items()
+        .iter()
+        .filter_map(|i| {
+            i.frame
+                .filter(|f| *f != i.id && frames.contains(f))
+                .map(|f| (i.id, f))
+        })
+        .collect()
+}
+
+/// The frames `id` is in, nearest first (empty for a top-level element).
+pub fn ancestors(board: &Board, id: ItemId) -> Vec<ItemId> {
+    let mut out = Vec::new();
+    let mut cur = board.item(id).and_then(|it| live_frame(board, it));
+    // The board has no loops; the length cap only guards against bugs.
+    while let Some(f) = cur
+        && out.len() < board.items().len()
+        && f != id
+        && !out.contains(&f)
+    {
+        out.push(f);
+        cur = board.item(f).and_then(|it| live_frame(board, it));
+    }
+    out
+}
+
+/// How deeply `id` is nested: 0 for a top-level element, 1 inside one frame, and so on.
+pub fn frame_depth(board: &Board, id: ItemId) -> usize {
+    ancestors(board, id).len()
+}
+
+/// [`frame_depth`] of every frame, in one pass (for drawing).
+pub fn frame_depths(board: &Board) -> HashMap<ItemId, usize> {
+    let parents = parents(board);
+    let mut depths: HashMap<ItemId, usize> = HashMap::new();
+    for frame in board.items().iter().filter(|i| i.as_frame().is_some()) {
+        // Walk up to a frame with a known depth (or the top), then fill in on the way down.
+        let mut chain = vec![frame.id];
+        let mut base = 0;
+        while let Some(&p) = parents.get(chain.last().unwrap_or(&frame.id)) {
+            if let Some(&d) = depths.get(&p) {
+                base = d + 1;
+                break;
+            }
+            if chain.contains(&p) || chain.len() > board.items().len() {
+                break; // no loops on a board; guards against bugs
+            }
+            chain.push(p);
+        }
+        for (i, id) in chain.iter().rev().enumerate() {
+            depths.entry(*id).or_insert(base + i);
+        }
+    }
+    depths
+}
+
+/// Everything inside frame `id`: its members, their members, and so on, in z-order (bottom
+/// to top). Empty if `id` isn't a frame.
+pub fn descendants(board: &Board, id: ItemId) -> Vec<ItemId> {
+    if !board.item(id).is_some_and(|f| f.as_frame().is_some()) {
+        return Vec::new();
+    }
+    let parents = parents(board);
+    let mut children: HashMap<ItemId, Vec<ItemId>> = HashMap::new();
+    for (&child, &parent) in &parents {
+        children.entry(parent).or_default().push(child);
+    }
+    let mut found: HashSet<ItemId> = HashSet::new();
+    let mut stack = vec![id];
+    while let Some(f) = stack.pop() {
+        for &c in children.get(&f).into_iter().flatten() {
+            if c != id && found.insert(c) {
+                stack.push(c);
+            }
+        }
+    }
+    board
+        .items()
+        .iter()
+        .map(|i| i.id)
+        .filter(|i| found.contains(i))
+        .collect()
+}
+
+/// Whether `item` may become a member of `frame`: `frame` is a frame, and neither `item`
+/// itself nor one of its descendants.
+pub fn can_join(board: &Board, item: ItemId, frame: ItemId) -> bool {
+    board.item(frame).is_some_and(|f| f.as_frame().is_some())
+        && frame != item
+        && !ancestors(board, frame).contains(&item)
+}
+
+/// The elements of `ids` that aren't inside another frame of `ids` (the ones a drag or a new
+/// frame takes as a whole), in the given order.
+pub fn drag_roots(board: &Board, ids: &[ItemId]) -> Vec<ItemId> {
+    let mut out: Vec<ItemId> = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if board.item(id).is_some()
+            && !out.contains(&id)
+            && !ancestors(board, id).iter().any(|a| ids.contains(a))
+        {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Grow `frames` to fit their members, then their parents to fit them, and so on up, on
+/// `sim`. Returns the grown frames' final states (one `Replace` of them does the same to
+/// the board `sim` was before), or `None` if nothing had to grow.
+pub fn grow_to_fit(sim: &mut Board, frames: &[ItemId]) -> Option<Command> {
+    let mut grown: Vec<Item> = Vec::new();
+    let mut work: std::collections::VecDeque<ItemId> = frames.iter().copied().collect();
+    // Each frame can only grow because of its subtree; the cap only guards against bugs.
+    let mut budget = (sim.items().len() + 1) * (frames.len() + 1);
+    while let Some(f) = work.pop_front() {
+        if budget == 0 {
+            break;
+        }
+        budget -= 1;
+        let Some(frame) = sim.item(f).filter(|i| i.as_frame().is_some()) else {
+            continue;
+        };
+        let Some(content) = sim.bounds_of(&sim.contents_of_frame(f)) else {
+            continue;
+        };
+        let g = expanded(frame, content);
+        if g == *frame {
+            continue;
+        }
+        let parent = live_frame(sim, &g);
+        sim.apply(Command::Replace(vec![g.clone()])).ok()?;
+        match grown.iter_mut().find(|i| i.id == f) {
+            Some(slot) => *slot = g,
+            None => grown.push(g),
+        }
+        if let Some(p) = parent {
+            work.push_back(p);
+        }
+    }
+    (!grown.is_empty()).then_some(Command::Replace(grown))
+}
+
+/// A z-order (bottom to top) in which every frame is above its parent frame, or `None` if
+/// the board already is. A frame that is below its parent moves, with everything inside it
+/// (keeping their relative order), to right above the parent.
+pub fn order_frames_above_parents(board: &Board) -> Option<Vec<ItemId>> {
+    let parents = parents(board);
+    let is_frame = |id: &ItemId| board.item(*id).is_some_and(|i| i.as_frame().is_some());
+    let original: Vec<ItemId> = board.items().iter().map(|i| i.id).collect();
+    let mut order = original.clone();
+    // Every step moves one subtree up and fixes at least one frame for good.
+    for _ in 0..=order.len() {
+        let index: HashMap<ItemId, usize> =
+            order.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        let below_parent = order.iter().enumerate().find_map(|(i, id)| {
+            let p = parents.get(id).filter(|_| is_frame(id))?;
+            (index[p] > i).then_some((*id, *p))
+        });
+        let Some((f, p)) = below_parent else {
+            break;
+        };
+        let mut subtree: HashSet<ItemId> = descendants(board, f).into_iter().collect();
+        subtree.insert(f);
+        let moved: Vec<ItemId> = order
+            .iter()
+            .copied()
+            .filter(|i| subtree.contains(i))
+            .collect();
+        order.retain(|i| !subtree.contains(i));
+        let at = order.iter().position(|&i| i == p)? + 1;
+        order.splice(at..at, moved);
+    }
+    (order != original).then_some(order)
+}
+
 /// Topmost frame whose area contains world point `p`, ignoring `exclude`.
 pub fn frame_at(board: &Board, p: Vec2, exclude: &[ItemId]) -> Option<ItemId> {
     board
@@ -62,19 +253,70 @@ pub fn frame_at(board: &Board, p: Vec2, exclude: &[ItemId]) -> Option<ItemId> {
         .map(|i| i.id)
 }
 
-/// A new frame `id` fitted around the (non-frame) elements `ids`, which become its members.
-/// It goes to the bottom of the z-order. `None` if `ids` has no such elements.
+/// Collects commands as they're applied to a simulated board, so later steps see the
+/// earlier ones; [`Steps::finish`] makes them one undo step.
+struct Steps {
+    sim: Board,
+    cmds: Vec<Command>,
+}
+
+impl Steps {
+    fn new(board: &Board) -> Self {
+        Steps {
+            sim: board.clone(),
+            cmds: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, cmd: Command) -> Option<()> {
+        self.sim.apply(cmd.clone()).ok()?;
+        self.cmds.push(cmd);
+        Some(())
+    }
+
+    /// Grow `frames` and their ancestors to fit (see [`grow_to_fit`]).
+    fn grow(&mut self, frames: &[ItemId]) {
+        if let Some(cmd) = grow_to_fit(&mut self.sim, frames) {
+            self.cmds.push(cmd);
+        }
+    }
+
+    /// Put frames above their parents again (see [`order_frames_above_parents`]).
+    fn order_frames(&mut self) -> Option<()> {
+        match order_frames_above_parents(&self.sim) {
+            Some(order) => self.push(Command::Reorder(order)),
+            None => Some(()),
+        }
+    }
+
+    fn finish(mut self) -> Option<Command> {
+        match self.cmds.len() {
+            0 => None,
+            1 => self.cmds.pop(),
+            _ => Some(Command::Batch(self.cmds)),
+        }
+    }
+}
+
+/// A new frame `id` fitted around the elements `ids`, which become its members (elements
+/// inside a selected frame stay in it). If they all belong to the same frame, the new frame
+/// nests in that one (right above it in the z-order; it grows to fit); otherwise it is
+/// top-level and goes to the bottom of the z-order. `None` if `ids` has no elements.
 pub fn create_around(board: &Board, id: ItemId, ids: &[ItemId], title: &str) -> Option<Command> {
-    let members: Vec<&Item> = ids
-        .iter()
-        .filter_map(|&i| board.item(i))
-        .filter(|i| i.as_frame().is_none())
-        .collect();
+    let roots = drag_roots(board, ids);
+    let members: Vec<&Item> = roots.iter().filter_map(|&i| board.item(i)).collect();
     let content = members
         .iter()
         .map(|i| i.bounds())
         .reduce(|a, b| a.union(&b))?;
-    let frame = exactly_fitted(&Item::frame(id, content, title), content);
+    let first_parent = live_frame(board, members[0]);
+    let parent =
+        first_parent.filter(|_| members.iter().all(|m| live_frame(board, m) == first_parent));
+    let mut frame = exactly_fitted(&Item::frame(id, content, title), content);
+    frame.frame = parent;
+    let index = parent
+        .and_then(|p| board.items().iter().position(|i| i.id == p))
+        .map_or(0, |i| i + 1);
     let adopted: Vec<Item> = members
         .iter()
         .map(|i| {
@@ -83,10 +325,41 @@ pub fn create_around(board: &Board, id: ItemId, ids: &[ItemId], title: &str) -> 
             i
         })
         .collect();
-    Some(Command::Batch(vec![
-        Command::Insert(vec![(0, frame)]),
-        Command::Replace(adopted),
-    ]))
+    let mut steps = Steps::new(board);
+    steps.push(Command::Insert(vec![(index, frame)]))?;
+    steps.push(Command::Replace(adopted))?;
+    if let Some(p) = parent {
+        steps.grow(&[p]);
+    }
+    steps.order_frames()?;
+    steps.finish()
+}
+
+/// Remove `ids`. Members of a removed frame that stay move up to its nearest surviving
+/// ancestor frame; without one they become top-level (their reference dangles, so undo
+/// restores the grouping). One undo step.
+pub fn remove(board: &Board, ids: &[ItemId]) -> Command {
+    let gone: HashSet<ItemId> = ids.iter().copied().collect();
+    let moved: Vec<Item> = board
+        .items()
+        .iter()
+        .filter(|it| !gone.contains(&it.id))
+        .filter_map(|it| {
+            let f = live_frame(board, it).filter(|f| gone.contains(f))?;
+            let heir = ancestors(board, f)
+                .into_iter()
+                .find(|a| !gone.contains(a))?;
+            let mut it = it.clone();
+            it.frame = Some(heir);
+            Some(it)
+        })
+        .collect();
+    let remove = Command::Remove(ids.to_vec());
+    if moved.is_empty() {
+        remove
+    } else {
+        Command::Batch(vec![Command::Replace(moved), remove])
+    }
 }
 
 /// What a finished move drag does to the dragged elements' frame membership.
@@ -149,10 +422,11 @@ pub fn toggle_effect(
 }
 
 /// The command for a finished move drag, as one undo step: move `moving` (everything that
-/// moves, including the members of dragged frames) by `delta`, apply `membership` to
-/// `members` (the dragged non-frame elements), grow the affected frames to fit their
-/// members, and bring the moved non-frame elements to the front if `raise`.
-/// `None` if nothing changes.
+/// moves, including everything inside dragged frames) by `delta`, apply `membership` to
+/// `members` (the dragged elements that may change frame: the [`drag_roots`] of the
+/// selection, frames included; an element never joins itself or its own descendant), grow
+/// the affected frames and their ancestors to fit, keep every frame above its parent, and
+/// bring the moved non-frame elements to the front if `raise`. `None` if nothing changes.
 pub fn commit_move(
     board: &Board,
     moving: &[ItemId],
@@ -161,40 +435,28 @@ pub fn commit_move(
     membership: Membership,
     raise: bool,
 ) -> Option<Command> {
-    let mut sim = board.clone();
-    let mut cmds = Vec::new();
-    let mut push = |sim: &mut Board, cmd: Command| -> Option<()> {
-        sim.apply(cmd.clone()).ok()?;
-        cmds.push(cmd);
-        Some(())
-    };
+    let mut steps = Steps::new(board);
     if delta != Vec2::ZERO && !moving.is_empty() {
-        push(
-            &mut sim,
-            Command::Move {
-                ids: moving.to_vec(),
-                delta,
-            },
-        )?;
+        steps.push(Command::Move {
+            ids: moving.to_vec(),
+            delta,
+        })?;
     }
 
-    // Membership of the dragged (non-frame) elements.
+    // Membership of the dragged elements.
     let members: Vec<ItemId> = members
         .iter()
         .copied()
-        .filter(|&m| sim.item(m).is_some_and(|i| i.as_frame().is_none()))
+        .filter(|&m| steps.sim.item(m).is_some())
         .collect();
-    let target = match membership {
-        Membership::Join(f) if sim.item(f).is_some_and(|i| i.as_frame().is_some()) => Some(f),
-        _ => None,
-    };
     let changed: Vec<Item> = members
         .iter()
-        .filter_map(|&m| sim.item(m))
+        .filter_map(|&m| steps.sim.item(m))
         .filter_map(|it| {
             let new = match membership {
                 Membership::Keep => it.frame,
-                Membership::Join(_) => target.or(it.frame),
+                Membership::Join(f) if can_join(&steps.sim, it.id, f) => Some(f),
+                Membership::Join(_) => it.frame,
                 Membership::Leave => None,
             };
             (new != it.frame).then(|| {
@@ -205,52 +467,38 @@ pub fn commit_move(
         })
         .collect();
     if !changed.is_empty() {
-        push(&mut sim, Command::Replace(changed))?;
+        steps.push(Command::Replace(changed))?;
     }
 
-    // Grow the frames the dragged elements now belong to.
+    // Grow the frames the dragged elements now belong to (and their ancestors).
     let mut frames: Vec<ItemId> = Vec::new();
     for &m in &members {
-        if let Some(f) = sim.item(m).and_then(|it| live_frame(&sim, it))
+        if let Some(f) = steps.sim.item(m).and_then(|it| live_frame(&steps.sim, it))
             && !frames.contains(&f)
         {
             frames.push(f);
         }
     }
-    let grown: Vec<Item> = frames
-        .iter()
-        .filter_map(|&f| {
-            let frame = sim.item(f)?;
-            let content = sim.bounds_of(&sim.contents_of_frame(f))?;
-            let g = expanded(frame, content);
-            (g != *frame).then_some(g)
-        })
-        .collect();
-    if !grown.is_empty() {
-        push(&mut sim, Command::Replace(grown))?;
-    }
+    steps.grow(&frames);
+    steps.order_frames()?;
 
     if raise {
         let lift: Vec<ItemId> = moving
             .iter()
             .copied()
-            .filter(|&i| sim.item(i).is_some_and(|it| it.as_frame().is_none()))
+            .filter(|&i| steps.sim.item(i).is_some_and(|it| it.as_frame().is_none()))
             .collect();
-        let order = sim.order_bring_to_front(&lift);
-        if !order.iter().eq(sim.items().iter().map(|i| &i.id)) {
-            push(&mut sim, Command::Reorder(order))?;
+        let order = steps.sim.order_bring_to_front(&lift);
+        if !order.iter().eq(steps.sim.items().iter().map(|i| &i.id)) {
+            steps.push(Command::Reorder(order))?;
         }
     }
-
-    match cmds.len() {
-        0 => None,
-        1 => cmds.pop(),
-        _ => Some(Command::Batch(cmds)),
-    }
+    steps.finish()
 }
 
-/// Pack frame `id`'s members inside it (towards `aspect`) and fit the frame exactly around
-/// them, as one undo step. `None` without members.
+/// Pack frame `id`'s members inside it (towards `aspect`; member frames move as blocks with
+/// everything inside them), fit the frame exactly around them and grow its ancestors if
+/// needed, as one undo step. `None` without members.
 pub fn arrange_in_frame(board: &Board, id: ItemId, aspect: f64) -> Option<Command> {
     let frame = board.item(id).filter(|f| f.as_frame().is_some())?;
     let f = frame.as_frame()?;
@@ -265,41 +513,103 @@ pub fn arrange_in_frame(board: &Board, id: ItemId, aspect: f64) -> Option<Comman
     let sizes: Vec<Vec2> = members.iter().map(|m| m.display_size()).collect();
     let (offsets, block) = crate::layout::pack_with_bounds(&sizes, padding(f), aspect);
     let origin = frame.position + Vec2::new(padding(f), padding(f) + f.header_height());
-    let geoms: Vec<crate::board::Geometry> = members
-        .iter()
-        .zip(offsets)
-        .map(|(m, o)| crate::board::Geometry {
-            id: m.id,
-            position: origin + o,
-        })
-        .collect();
+    let mut geoms: Vec<crate::board::Geometry> = Vec::new();
+    for (m, o) in members.iter().zip(offsets) {
+        let position = origin + o;
+        let delta = position - m.position;
+        geoms.push(crate::board::Geometry { id: m.id, position });
+        for d in descendants(board, m.id) {
+            if let Some(it) = board.item(d) {
+                geoms.push(crate::board::Geometry {
+                    id: d,
+                    position: it.position + delta,
+                });
+            }
+        }
+    }
     let content = Rect::from_origin_size(origin, block);
     let fitted = exactly_fitted(frame, content);
-    let mut cmds = vec![Command::SetGeometry(geoms)];
+    let mut steps = Steps::new(board);
+    steps.push(Command::SetGeometry(geoms))?;
     if fitted != *frame {
-        cmds.push(Command::Replace(vec![fitted]));
+        steps.push(Command::Replace(vec![fitted]))?;
     }
-    Some(Command::Batch(cmds))
+    if let Some(p) = live_frame(board, frame) {
+        steps.grow(&[p]);
+    }
+    steps.finish()
 }
 
 /// For boards from before memberships existed: if no element belongs to a frame yet, every
-/// element fully inside a frame joins the smallest such frame.
+/// element fully inside a frame joins the smallest such frame. Frames join the smallest
+/// strictly larger frame they're inside (so nesting can't loop).
 pub fn assign_by_containment(items: &mut [Item]) {
     if items.iter().any(|i| i.frame.is_some()) {
         return;
     }
+    let area = |r: &Rect| r.width() * r.height();
     let frames: Vec<(ItemId, Rect)> = items
         .iter()
         .filter(|i| i.as_frame().is_some())
         .map(|i| (i.id, i.bounds()))
         .collect();
-    for it in items.iter_mut().filter(|i| i.as_frame().is_none()) {
+    for it in items.iter_mut() {
         let b = it.bounds();
+        let own_area = it.as_frame().map(|_| area(&b));
         it.frame = frames
             .iter()
-            .filter(|(_, f)| f.contains(b.min) && f.contains(b.max))
-            .min_by(|a, b| (a.1.width() * a.1.height()).total_cmp(&(b.1.width() * b.1.height())))
+            .filter(|(id, f)| *id != it.id && f.contains(b.min) && f.contains(b.max))
+            .filter(|(_, f)| own_area.is_none_or(|a| area(f) > a))
+            .min_by(|a, b| area(&a.1).total_cmp(&area(&b.1)))
             .map(|(id, _)| *id);
+    }
+}
+
+/// Drop memberships until no frame is (indirectly) inside itself, for hand-edited files.
+pub fn break_cycles(items: &mut [Item]) {
+    while let Some(id) = crate::board::membership_cycle(items) {
+        match items.iter_mut().find(|i| i.id == id) {
+            Some(it) => it.frame = None,
+            None => return,
+        }
+    }
+}
+
+/// How a frame's box is drawn: a translucent layer over whatever is below it (the canvas, or
+/// the parent frame's box).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxShade {
+    /// White (lightens) instead of black (darkens).
+    pub light: bool,
+    pub alpha: f64,
+}
+
+/// Top-level frames: really dark.
+const TOP_SHADE: BoxShade = BoxShade {
+    light: false,
+    alpha: 0.75,
+};
+/// Odd depths: a light veil over the dark parent, so it reads a bit lighter.
+const ODD_SHADE: BoxShade = BoxShade {
+    light: true,
+    alpha: 0.025,
+};
+/// Even depths below the top: darker again, about back to the top level's shade (on a dark
+/// canvas; the parent is already darkened, so it needs less than [`TOP_SHADE`]).
+const EVEN_SHADE: BoxShade = BoxShade {
+    light: false,
+    alpha: 0.6,
+};
+/// How much the black/white of a box is mixed towards the frame's colour.
+pub const BOX_TINT: f64 = 0.05;
+
+/// The box shade of a frame at nesting `depth` (see [`frame_depth`]): alternating dark and
+/// a bit lighter, like Blender's nested frames.
+pub fn box_shade(depth: usize) -> BoxShade {
+    match depth {
+        0 => TOP_SHADE,
+        d if d % 2 == 1 => ODD_SHADE,
+        _ => EVEN_SHADE,
     }
 }
 
@@ -535,25 +845,31 @@ mod tests {
     }
 
     #[test]
-    fn nothing_to_do_is_none_and_frames_never_join_frames() {
+    fn nothing_to_do_is_none_and_frames_join_frames_only_as_members() {
         let b = board(vec![
             frame(0, rect(0.0, 0.0, 300.0, 300.0)),
             frame(1, rect(400.0, 0.0, 100.0, 100.0)),
         ]);
         assert!(commit_move(&b, &[ItemId(1)], &[], Vec2::ZERO, Membership::Keep, false).is_none());
-        let after = apply(
-            &b,
-            commit_move(
+        let moved = |members: &[ItemId]| {
+            apply(
                 &b,
-                &[ItemId(1)],
-                &[],
-                Vec2::new(-300.0, 50.0),
-                Membership::Join(ItemId(0)),
-                false,
+                commit_move(
+                    &b,
+                    &[ItemId(1)],
+                    members,
+                    Vec2::new(-300.0, 50.0),
+                    Membership::Join(ItemId(0)),
+                    false,
+                )
+                .unwrap(),
             )
-            .unwrap(),
+        };
+        assert_eq!(moved(&[]).item(ItemId(1)).unwrap().frame, None);
+        assert_eq!(
+            moved(&[ItemId(1)]).item(ItemId(1)).unwrap().frame,
+            Some(ItemId(0))
         );
-        assert_eq!(after.item(ItemId(1)).unwrap().frame, None);
     }
 
     #[test]
@@ -652,7 +968,7 @@ mod tests {
         assert_eq!(fr(2), Some(ItemId(1)), "smallest containing frame");
         assert_eq!(fr(3), Some(ItemId(0)));
         assert_eq!(fr(4), None);
-        assert_eq!(fr(1), None, "frames don't join frames");
+        assert_eq!(fr(1), Some(ItemId(0)), "frames nest in larger frames");
         // Already has memberships: left alone.
         let mut items = vec![
             frame(0, rect(0.0, 0.0, 1000.0, 1000.0)),
@@ -661,5 +977,289 @@ mod tests {
         ];
         assign_by_containment(&mut items);
         assert_eq!(items[1].frame, None);
+    }
+
+    // ---- nesting ----
+
+    /// 0 ⊃ 1 ⊃ 2 (frames), image 3 in 2, image 4 in 0, frame 5 top-level elsewhere.
+    fn nested() -> Board {
+        board(vec![
+            frame(0, rect(0.0, 0.0, 1000.0, 1000.0)),
+            member(frame(1, rect(100.0, 100.0, 600.0, 600.0)), 0),
+            member(frame(2, rect(200.0, 200.0, 300.0, 300.0)), 1),
+            member(img(3, 250.0, 300.0), 2),
+            member(img(4, 800.0, 800.0), 0),
+            frame(5, rect(2000.0, 0.0, 500.0, 500.0)),
+        ])
+    }
+
+    fn ids(v: &[u64]) -> Vec<ItemId> {
+        v.iter().map(|&i| ItemId(i)).collect()
+    }
+
+    fn order(b: &Board) -> Vec<u64> {
+        b.items().iter().map(|i| i.id.0).collect()
+    }
+
+    fn inside(b: &Board, outer: u64, inner: u64) -> bool {
+        let o = b.item(ItemId(outer)).unwrap().bounds();
+        let i = b.item(ItemId(inner)).unwrap().bounds();
+        o.contains(i.min) && o.contains(i.max)
+    }
+
+    #[test]
+    fn depth_ancestors_and_descendants() {
+        let b = nested();
+        assert_eq!(frame_depth(&b, ItemId(0)), 0);
+        assert_eq!(frame_depth(&b, ItemId(1)), 1);
+        assert_eq!(frame_depth(&b, ItemId(2)), 2);
+        assert_eq!(frame_depth(&b, ItemId(5)), 0);
+        let all = frame_depths(&b);
+        for id in [0, 1, 2, 5] {
+            assert_eq!(all[&ItemId(id)], frame_depth(&b, ItemId(id)), "frame {id}");
+        }
+        assert!(!all.contains_key(&ItemId(3)), "frames only");
+        assert_eq!(ancestors(&b, ItemId(3)), ids(&[2, 1, 0]));
+        assert_eq!(descendants(&b, ItemId(0)), ids(&[1, 2, 3, 4]));
+        assert_eq!(descendants(&b, ItemId(1)), ids(&[2, 3]));
+        assert!(descendants(&b, ItemId(3)).is_empty(), "not a frame");
+        assert!(can_join(&b, ItemId(2), ItemId(5)));
+        assert!(can_join(&b, ItemId(5), ItemId(2)));
+        assert!(!can_join(&b, ItemId(0), ItemId(2)), "own descendant");
+        assert!(!can_join(&b, ItemId(1), ItemId(1)), "itself");
+        assert!(!can_join(&b, ItemId(1), ItemId(3)), "not a frame");
+        assert_eq!(drag_roots(&b, &ids(&[3, 1, 5])), ids(&[1, 5]));
+    }
+
+    #[test]
+    fn dragging_a_frame_into_another_joins_grows_and_raises_it() {
+        // Frame 1 (with its member 3) is below frame 5 in z-order.
+        let b = board(vec![
+            frame(1, rect(3000.0, 0.0, 200.0, 200.0)),
+            member(img(3, 3050.0, 100.0), 1),
+            frame(5, rect(0.0, 0.0, 300.0, 300.0)),
+        ]);
+        let (moving, _) = crate::shapes::drag_targets(&b, &ids(&[1]));
+        let cmd = commit_move(
+            &b,
+            &moving,
+            &ids(&[1]),
+            Vec2::new(-2900.0, 200.0),
+            Membership::Join(ItemId(5)),
+            false,
+        )
+        .unwrap();
+        let mut after = b.clone();
+        let inv = after.apply(cmd).unwrap();
+        assert_eq!(after.item(ItemId(1)).unwrap().frame, Some(ItemId(5)));
+        assert!(
+            inside(&after, 5, 1),
+            "the parent grew around the child frame"
+        );
+        assert!(inside(&after, 1, 3), "the member moved along");
+        assert_eq!(
+            order(&after),
+            vec![5, 1, 3],
+            "child subtree right above its parent"
+        );
+        // One undo step.
+        after.apply(inv).unwrap();
+        assert_eq!(after.items(), b.items());
+    }
+
+    #[test]
+    fn a_frame_never_joins_its_own_descendant() {
+        let b = nested();
+        let (moving, _) = crate::shapes::drag_targets(&b, &ids(&[0]));
+        let after = apply(
+            &b,
+            commit_move(
+                &b,
+                &moving,
+                &ids(&[0]),
+                Vec2::new(10.0, 0.0),
+                Membership::Join(ItemId(2)),
+                false,
+            )
+            .unwrap(),
+        );
+        assert_eq!(after.item(ItemId(0)).unwrap().frame, None);
+        assert_eq!(
+            after.item(ItemId(3)).unwrap().position,
+            Vec2::new(260.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn growing_a_child_grows_its_ancestors() {
+        let b = nested();
+        // Image 3 (deep inside 2) moves far right and keeps its frame.
+        let after = apply(
+            &b,
+            commit_move(
+                &b,
+                &ids(&[3]),
+                &ids(&[3]),
+                Vec2::new(3000.0, 0.0),
+                Membership::Keep,
+                false,
+            )
+            .unwrap(),
+        );
+        assert!(inside(&after, 2, 3));
+        assert!(inside(&after, 1, 2));
+        assert!(inside(&after, 0, 1));
+    }
+
+    #[test]
+    fn create_around_frames_becomes_their_parent() {
+        let b = board(vec![
+            frame(1, rect(0.0, 0.0, 200.0, 200.0)),
+            member(img(3, 50.0, 100.0), 1),
+            frame(2, rect(500.0, 0.0, 200.0, 200.0)),
+            img(4, 900.0, 0.0),
+        ]);
+        let after = apply(
+            &b,
+            create_around(&b, ItemId(9), &ids(&[1, 3, 2]), "P").unwrap(),
+        );
+        assert_eq!(after.item(ItemId(1)).unwrap().frame, Some(ItemId(9)));
+        assert_eq!(after.item(ItemId(2)).unwrap().frame, Some(ItemId(9)));
+        assert_eq!(
+            after.item(ItemId(3)).unwrap().frame,
+            Some(ItemId(1)),
+            "stays in 1"
+        );
+        assert_eq!(after.item(ItemId(9)).unwrap().frame, None);
+        assert!(inside(&after, 9, 1) && inside(&after, 9, 2));
+        assert_eq!(order(&after)[0], 9, "new parent at the bottom");
+    }
+
+    #[test]
+    fn create_around_members_of_one_frame_nests_inside_it() {
+        let b = board(vec![
+            img(7, 5000.0, 0.0),
+            frame(0, rect(0.0, 0.0, 1000.0, 1000.0)),
+            member(img(3, 100.0, 100.0), 0),
+            member(img(4, 900.0, 900.0), 0),
+        ]);
+        let after = apply(&b, create_around(&b, ItemId(9), &ids(&[3, 4]), "").unwrap());
+        assert_eq!(after.item(ItemId(9)).unwrap().frame, Some(ItemId(0)));
+        assert_eq!(after.item(ItemId(3)).unwrap().frame, Some(ItemId(9)));
+        assert!(inside(&after, 0, 9), "the parent grew around the new frame");
+        assert_eq!(order(&after), vec![7, 0, 9, 3, 4], "right above its parent");
+        // Different parents: the new frame is top-level and takes them out.
+        let b = nested();
+        let after = apply(&b, create_around(&b, ItemId(9), &ids(&[3, 4]), "").unwrap());
+        assert_eq!(after.item(ItemId(9)).unwrap().frame, None);
+        assert_eq!(after.item(ItemId(3)).unwrap().frame, Some(ItemId(9)));
+    }
+
+    #[test]
+    fn removing_a_frame_hands_its_members_to_its_parent() {
+        let b = nested();
+        let after = apply(&b, remove(&b, &ids(&[1])));
+        assert!(after.item(ItemId(1)).is_none());
+        assert_eq!(after.item(ItemId(2)).unwrap().frame, Some(ItemId(0)));
+        assert_eq!(after.item(ItemId(3)).unwrap().frame, Some(ItemId(2)));
+        // Removing a chain: the nearest surviving ancestor takes them.
+        let after = apply(&b, remove(&b, &ids(&[1, 2])));
+        assert_eq!(after.item(ItemId(3)).unwrap().frame, Some(ItemId(0)));
+        // A top-level frame: members become top-level (their reference dangles).
+        let after = apply(&b, remove(&b, &ids(&[0])));
+        assert_eq!(live_frame(&after, after.item(ItemId(1)).unwrap()), None);
+        // Undo restores everything.
+        let mut x = b.clone();
+        let inv = x.apply(remove(&b, &ids(&[1]))).unwrap();
+        x.apply(inv).unwrap();
+        assert_eq!(x.items(), b.items());
+    }
+
+    #[test]
+    fn arrange_in_frame_moves_member_frames_as_blocks() {
+        let b = nested();
+        let after = apply(&b, arrange_in_frame(&b, ItemId(0), 1.0).unwrap());
+        let pos = |b: &Board, id: u64| b.item(ItemId(id)).unwrap().position;
+        let d1 = pos(&after, 1) - pos(&b, 1);
+        for id in [2, 3] {
+            let d = pos(&after, id) - pos(&b, id);
+            assert!(
+                (d - d1).length() < 1e-9,
+                "descendant {id} moved with its frame"
+            );
+        }
+        assert!(inside(&after, 0, 1) && inside(&after, 0, 4));
+    }
+
+    #[test]
+    fn frames_go_above_their_parents() {
+        let b = board(vec![
+            member(frame(1, rect(10.0, 50.0, 50.0, 50.0)), 0),
+            member(img(3, 20.0, 60.0), 1),
+            img(7, 900.0, 0.0),
+            frame(0, rect(0.0, 0.0, 300.0, 300.0)),
+            img(8, 900.0, 0.0),
+        ]);
+        assert_eq!(order_frames_above_parents(&b), Some(ids(&[7, 0, 1, 3, 8])));
+        assert_eq!(order_frames_above_parents(&nested()), None);
+    }
+
+    #[test]
+    fn cycles_in_loaded_items_are_broken() {
+        let mut items = vec![
+            member(frame(0, rect(0.0, 0.0, 10.0, 10.0)), 1),
+            member(frame(1, rect(0.0, 0.0, 10.0, 10.0)), 0),
+            member(img(2, 0.0, 0.0), 0),
+        ];
+        break_cycles(&mut items);
+        assert!(Board::from_items(items.clone()).is_ok());
+        assert_eq!(items[2].frame, Some(ItemId(0)));
+    }
+
+    #[test]
+    fn box_shades_alternate_by_depth() {
+        // Composite each shade (tinted towards the default frame grey) over the one below,
+        // starting at the default background.
+        let bg = f64::from(0x17_u8) / 255.0;
+        let grey = f64::from(FrameData::default_color().r) / 255.0;
+        let over = |c: f64, s: BoxShade| {
+            let base = if s.light { 1.0 } else { 0.0 };
+            let base = base + (grey - base) * BOX_TINT;
+            c * (1.0 - s.alpha) + base * s.alpha
+        };
+        let mut c = bg;
+        let mut levels = Vec::new();
+        for depth in 0..6 {
+            c = over(c, box_shade(depth));
+            levels.push(c);
+        }
+        assert!(levels[0] < bg * 0.5, "top level is really dark: {levels:?}");
+        for d in 0..5 {
+            if d % 2 == 0 {
+                assert!(
+                    levels[d + 1] > levels[d],
+                    "depth {} lighter: {levels:?}",
+                    d + 1
+                );
+            } else {
+                assert!(
+                    levels[d + 1] < levels[d],
+                    "depth {} darker: {levels:?}",
+                    d + 1
+                );
+            }
+            assert!(
+                levels[d + 1] < bg,
+                "always darker than the canvas: {levels:?}"
+            );
+        }
+        assert!(
+            (levels[2] - levels[0]).abs() < 0.01,
+            "dark again: {levels:?}"
+        );
+        assert!(
+            (levels[3] - levels[1]).abs() < 0.01,
+            "light again: {levels:?}"
+        );
     }
 }

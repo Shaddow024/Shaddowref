@@ -1,12 +1,15 @@
 //! Frames: titled rectangles that group an area of the board.
 //!
-//! - Drawing ([`draw`]): Blender-style, a dark grey rounded box (the frame colour only tints
-//!   it slightly) with the title centred in the strip along its top edge (the header that
-//!   `Item::hit` and frame fitting reserve for it).
-//! - `b` ([`add`]): a frame around the selection (plus a margin), or a new frame at the
-//!   pointer. It is inserted at the bottom of the z-order, selected, and its title edited.
-//! - Dragging a frame carries everything fully inside it (`canvas/input.rs`, via
-//!   `shaddowref_core::shapes::drag_targets`).
+//! - Drawing ([`draw`]): Blender-style, a dark rounded box (the frame colour only tints it
+//!   slightly) with the title centred in the strip along its top edge (the header that
+//!   `Item::hit` and frame fitting reserve for it). Nested frames alternate: top-level ones
+//!   are really dark, the next level a bit lighter, then dark again
+//!   (`shaddowref_core::frames::box_shade`).
+//! - `b` ([`add`]): a frame around the selection (which becomes its members, selected frames
+//!   included), or a new frame at the pointer. It is inserted at the bottom of the z-order
+//!   (or nested right above the frame the selection shares), selected, and its title edited.
+//! - Dragging a frame carries its members and nested frames (`canvas/input.rs`, via
+//!   `shaddowref_core::shapes::drag_targets`); dropping it on another frame nests it there.
 //! - Title editing (`Return` on one selected frame, double-click, or right after `b`) puts a
 //!   `gtk::Entry` over the title strip as a canvas child. `Enter` or a click elsewhere commits
 //!   one `Replace`; `Escape` cancels. A tick callback keeps it in place while the view moves.
@@ -28,11 +31,6 @@ use std::cell::Cell;
 /// a range in pixels so it stays visible far out and subtle close up.
 const RADIUS_WORLD: f64 = 12.0;
 const RADIUS_PX_RANGE: (f64, f64) = (3.0, 24.0);
-/// The box: translucent black (so it's always darker than the background behind it),
-/// tinted by the frame colour by this much.
-const BOX_BASE: Color = Color::rgb(0, 0, 0);
-const BOX_TINT: f64 = 0.1;
-const BOX_ALPHA: f32 = 0.4;
 const TITLE_RGBA: (f32, f32, f32, f32) = (0.84, 0.84, 0.86, 1.0);
 /// Titles smaller than this on screen are skipped (zoomed far out).
 const MIN_TITLE_PX: f64 = 2.0;
@@ -114,23 +112,31 @@ pub fn screen_radius(r: &Rect, zoom: f64) -> f32 {
         .max(0.0) as f32
 }
 
-/// The frame's box colour: dark grey, slightly tinted by its colour.
-fn box_color(frame: &FrameData) -> gdk::RGBA {
+/// The box colour of a frame at nesting `depth`: translucent black (or a faint white veil at
+/// odd depths), slightly tinted by its colour.
+fn box_color(frame: &FrameData, depth: usize) -> gdk::RGBA {
+    let shade = shaddowref_core::frames::box_shade(depth);
+    let base = if shade.light {
+        Color::rgb(255, 255, 255)
+    } else {
+        Color::rgb(0, 0, 0)
+    };
     rgba(
         shaddowref_core::theme::mix(
-            BOX_BASE,
+            base,
             Color {
                 a: 255,
                 ..frame.color
             },
-            BOX_TINT,
+            shaddowref_core::frames::BOX_TINT,
         ),
-        BOX_ALPHA,
+        shade.alpha as f32,
     )
 }
 
-/// Draw a frame item through `camera`: a dark rounded box with its title centred at the top.
-pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
+/// Draw a frame item at nesting `depth` through `camera`: a dark rounded box with its title
+/// centred at the top.
+pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera, depth: usize) {
     let Some(frame) = item.as_frame() else {
         return;
     };
@@ -140,7 +146,7 @@ pub fn draw(snapshot: &gtk::Snapshot, item: &Item, camera: &Camera) {
     let radius = screen_radius(&r, zoom);
     let rounded = gsk::RoundedRect::from_rect(grect(&r), radius);
     snapshot.push_rounded_clip(&rounded);
-    snapshot.append_color(&box_color(frame), &grect(&r));
+    snapshot.append_color(&box_color(frame, depth), &grect(&r));
     snapshot.pop();
 
     let style = item.text_style().unwrap_or_default();

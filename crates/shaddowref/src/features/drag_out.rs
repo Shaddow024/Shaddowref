@@ -94,6 +94,7 @@ fn drag_icon(canvas: &CanvasWidget, item: &Item, p: Vec2) -> Option<(gdk::Painta
         &canvas.textures(),
         &camera,
         gsk::ScalingFilter::Trilinear,
+        0,
     );
     let paintable =
         snapshot.to_paintable(Some(&graphene::Size::new(size.x as f32, size.y as f32)))?;

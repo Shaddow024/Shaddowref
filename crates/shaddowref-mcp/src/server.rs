@@ -260,7 +260,9 @@ impl ShaddowrefServer {
         Ok(self.run_checked(a.to_request()).await)
     }
 
-    #[tool(description = "Move elements by (dx, dy) world units.")]
+    #[tool(
+        description = "Move elements by (dx, dy) world units. A frame moves everything inside it."
+    )]
     async fn move_elements(
         &self,
         Parameters(a): Parameters<MoveElementsArgs>,
@@ -268,7 +270,9 @@ impl ShaddowrefServer {
         Ok(self.run_checked(a.to_request()).await)
     }
 
-    #[tool(description = "Delete elements by id (undoable).")]
+    #[tool(
+        description = "Delete elements by id (undoable). Members of a deleted frame move up to its parent frame."
+    )]
     async fn delete_elements(
         &self,
         Parameters(a): Parameters<IdsArgs>,

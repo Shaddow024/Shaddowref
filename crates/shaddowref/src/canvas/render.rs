@@ -17,20 +17,22 @@ fn grayscale_matrix() -> graphene::Matrix {
     ])
 }
 
-/// Draw any element through `camera`.
+/// Draw any element through `camera`. `depth` is a frame's nesting depth
+/// (`shaddowref_core::frames::frame_depth`; it picks the box shade), ignored for other kinds.
 pub fn draw_item(
     snapshot: &gtk::Snapshot,
     item: &Item,
     textures: &HashMap<AssetId, gdk::Texture>,
     camera: &Camera,
     filter: gsk::ScalingFilter,
+    depth: usize,
 ) {
     match &item.kind {
         ItemKind::Image(img) => {
             draw_image(snapshot, item, textures.get(&img.asset), camera, filter)
         }
         ItemKind::Note(_) => crate::features::notes::draw(snapshot, item, camera),
-        ItemKind::Frame(_) => crate::features::frames::draw(snapshot, item, camera),
+        ItemKind::Frame(_) => crate::features::frames::draw(snapshot, item, camera, depth),
         ItemKind::Arrow(_) => crate::features::arrows::draw(snapshot, item, camera),
     }
 }

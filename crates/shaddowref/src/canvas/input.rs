@@ -8,7 +8,8 @@
 //! - Double-click a note: edit it in place (`features::notes`); while editing, the canvas
 //!   ignores keys and a primary click outside the note finishes the edit
 //! - Double-click a frame's border/title: edit its title (`features::frames`), same rules
-//! - Dragging a frame also moves everything fully inside it, and never raises
+//! - Dragging a frame also moves everything in it (nested frames too), and never raises;
+//!   dropping elements or frames on a frame makes them members (F toggles join/leave)
 //! - Arrow tool (`features::arrows`): left-drag draws an arrow; Escape leaves the tool.
 //!   A lone selected arrow has endpoint handles instead of corner handles
 //! - Crop mode (`features::crop`): left drags the crop frame; Enter/Escape apply/cancel
@@ -332,7 +333,8 @@ fn update_drag(c: &CanvasWidget, start: Vec2) {
             imp.preview_on_top.set(raise);
             let delta = move_delta(c, pointer, imp.drag_snap.get());
             imp.preview.set(Some(Preview::Move(delta)));
-            // The frame under the pointer (dragged frames excluded) is the drop target.
+            // The frame under the pointer is the drop target. Dragged frames and everything
+            // inside them are excluded (a frame can't join itself or its descendants).
             let hovered = if imp.drag_members.borrow().is_empty() {
                 None
             } else {
@@ -595,12 +597,10 @@ fn install_drag(canvas: &CanvasWidget) {
                 imp.move_origin.set(origin);
                 imp.move_press.set(Some(c.screen_to_world(press)));
                 imp.drag_ids.replace(ids);
-                // The dragged non-frame elements may join or leave frames on release.
-                let members: Vec<_> = c
-                    .selection()
-                    .into_iter()
-                    .filter(|&id| c.item(id).is_some_and(|it| it.as_frame().is_none()))
-                    .collect();
+                // The dragged elements (frames too, but not what's inside a dragged frame) may
+                // join or leave frames on release.
+                let members =
+                    shaddowref_core::frames::drag_roots(&imp.board.borrow(), &c.selection());
                 imp.drag_members.replace(members);
                 imp.drop_frame.set(None);
                 imp.frame_toggle.set(false);

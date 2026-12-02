@@ -56,6 +56,9 @@ packaging/arch/      PKGBUILD (shaddowref-git); install.sh at the root installs 
   Frames are Blender-style: membership is explicit (`Item::frame`), frames grow to fit their members, and moving
   a frame moves its members. The pure rules are in `shaddowref_core::frames` (fitting, `commit_move` for drag
   drops with `Membership` Keep/Join/Leave, `arrange_in_frame`, migration by containment for older boards).
+  Frames nest (`Item::frame` may name a frame; `Board::apply` rejects membership loops): `descendants`/`frame_depth`,
+  subtree drags, upward refit (`grow_to_fit`), frames above parents (`order_frames_above_parents`), `remove`
+  hands members to the parent; box shade alternates by depth (`box_shade`). Nested boards are saved as `.shref` v4.
   Text styles (font, size, bold, italic, underline) are shared by notes and frame titles: see `board::TextStyle`,
   `Item::text_style()`/`with_text_style()`, `features/text_style.rs`, and the info-bar `text_controls.rs`.
   The info-bar hint during drags/tools comes from `CanvasWidget::hint()` (shown at the right of the bar).

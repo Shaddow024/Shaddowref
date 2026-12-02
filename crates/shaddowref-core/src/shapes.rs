@@ -102,8 +102,9 @@ pub fn header_rect(frame: Rect, header_height: f64) -> Rect {
     }
 }
 
-/// What a move drag of `ids` carries: the ids plus everything fully inside any frame among
-/// them (each once, in the given order then board order), and whether a frame is involved
+/// What a move drag of `ids` carries: the ids plus everything inside any frame among them,
+/// nested frames' contents included (each once, in the given order then board order), and
+/// whether a frame is involved
 /// (then the drag must not raise the items: frames would cover their contents).
 pub fn drag_targets(board: &Board, ids: &[ItemId]) -> (Vec<ItemId>, bool) {
     let mut out: Vec<ItemId> = Vec::with_capacity(ids.len());
@@ -116,7 +117,7 @@ pub fn drag_targets(board: &Board, ids: &[ItemId]) -> (Vec<ItemId>, bool) {
     for &id in ids {
         if board.item(id).is_some_and(|i| i.as_frame().is_some()) {
             has_frame = true;
-            for c in board.contents_of_frame(id) {
+            for c in crate::frames::descendants(board, id) {
                 if !out.contains(&c) {
                     out.push(c);
                 }
@@ -269,5 +270,30 @@ mod tests {
             "selected contents aren't duplicated"
         );
         assert_eq!(drag_targets(&b, &[oid]), (vec![oid], false));
+    }
+
+    #[test]
+    fn dragging_a_frame_carries_nested_frames_and_their_members() {
+        let f = |id: u64, parent: Option<u64>| {
+            let mut f = Item::frame(ItemId(id), rect(0.0, 0.0, 100.0, 100.0), "");
+            f.frame = parent.map(ItemId);
+            f
+        };
+        let mut deep = Item::image(
+            ItemId(4),
+            AssetId::from_bytes(b"x"),
+            v(10.0, 10.0),
+            v(5.0, 5.0),
+        );
+        deep.frame = Some(ItemId(3));
+        let b = Board::from_items(vec![f(1, None), f(2, Some(1)), f(3, Some(2)), deep]).unwrap();
+        assert_eq!(
+            drag_targets(&b, &[ItemId(1)]),
+            (vec![ItemId(1), ItemId(2), ItemId(3), ItemId(4)], true)
+        );
+        assert_eq!(
+            drag_targets(&b, &[ItemId(2)]),
+            (vec![ItemId(2), ItemId(3), ItemId(4)], true)
+        );
     }
 }

@@ -43,7 +43,8 @@ pub struct Item {
     /// The frame this element belongs to (moves with it, keeps it fitted). Like frames in
     /// Blender's node editor: membership is explicit, not "whatever happens to be inside".
     /// A reference to a frame that no longer exists is ignored (so deleting a frame and
-    /// undoing restores the grouping).
+    /// undoing restores the grouping). Frames may belong to frames (nesting), never in a
+    /// loop: [`Board::apply`] rejects commands that would create one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<ItemId>,
     #[serde(flatten)]
@@ -542,9 +543,8 @@ impl Item {
 
     /// Finite position and valid kind-specific data.
     pub fn is_valid(&self) -> bool {
-        // Not its own frame, and frames don't belong to frames.
-        let membership_ok =
-            self.frame != Some(self.id) && (self.frame.is_none() || self.as_frame().is_none());
+        // Not its own frame (longer loops are a board-level check).
+        let membership_ok = self.frame != Some(self.id);
         membership_ok
             && self.position.x.is_finite()
             && self.position.y.is_finite()
@@ -674,6 +674,43 @@ pub enum BoardError {
     DuplicateInReplace(ItemId),
     #[error("item {0:?} has invalid geometry")]
     InvalidGeometry(ItemId),
+    #[error("frame {0:?} would end up inside itself")]
+    MembershipCycle(ItemId),
+}
+
+/// A frame that is (indirectly) its own member, if any: following `frame` links between
+/// existing frames from it leads back to it. References to missing items, or to items that
+/// aren't frames, end a chain.
+pub fn membership_cycle(items: &[Item]) -> Option<ItemId> {
+    let frames: HashSet<ItemId> = items
+        .iter()
+        .filter(|i| i.as_frame().is_some())
+        .map(|i| i.id)
+        .collect();
+    let parent: HashMap<ItemId, ItemId> = items
+        .iter()
+        .filter(|i| frames.contains(&i.id))
+        .filter_map(|i| i.frame.filter(|f| frames.contains(f)).map(|f| (i.id, f)))
+        .collect();
+    let mut acyclic: HashSet<ItemId> = HashSet::new();
+    for i in items.iter().filter(|i| frames.contains(&i.id)) {
+        let mut path = HashSet::new();
+        let mut cur = i.id;
+        loop {
+            if acyclic.contains(&cur) {
+                break;
+            }
+            if !path.insert(cur) {
+                return Some(cur);
+            }
+            match parent.get(&cur) {
+                Some(&p) => cur = p,
+                None => break,
+            }
+        }
+        acyclic.extend(path);
+    }
+    None
 }
 
 /// Items in z-order: later items are drawn on top.
@@ -701,6 +738,9 @@ impl Board {
                 return Err(BoardError::DuplicateId(it.id));
             }
         }
+        if let Some(id) = membership_cycle(&items) {
+            return Err(BoardError::MembershipCycle(id));
+        }
         let next_id = items.iter().map(Item::min_next_id).max().unwrap_or(0);
         Ok(Board { items, next_id })
     }
@@ -721,7 +761,25 @@ impl Board {
     }
 
     /// Apply `cmd` and return its inverse. On error the board is unchanged (including `next_id`).
+    /// Commands that would put a frame (indirectly) inside itself fail with `MembershipCycle`.
     pub fn apply(&mut self, cmd: Command) -> Result<Command, BoardError> {
+        // Only adding or replacing items can change memberships.
+        let check = matches!(
+            cmd,
+            Command::AddItem(_) | Command::Insert(_) | Command::Replace(_)
+        );
+        let next_id = self.next_id;
+        let inverse = self.apply_unchecked(cmd)?;
+        if check && let Some(id) = membership_cycle(&self.items) {
+            // The inverse of a just-applied command cannot fail.
+            let _ = self.apply_unchecked(inverse);
+            self.next_id = next_id;
+            return Err(BoardError::MembershipCycle(id));
+        }
+        Ok(inverse)
+    }
+
+    fn apply_unchecked(&mut self, cmd: Command) -> Result<Command, BoardError> {
         match cmd {
             Command::AddItem(item) => {
                 if !item.is_valid() {
@@ -1720,6 +1778,47 @@ mod tests {
             Err(BoardError::InvalidGeometry(ItemId(50)))
         );
         assert_eq!(b.items().len(), 3);
+    }
+
+    #[test]
+    fn frames_may_belong_to_frames_but_never_in_a_cycle() {
+        let fr = |id: u64, parent: Option<u64>| {
+            let mut f = Item::frame(ItemId(id), rect(0.0, 0.0, 10.0, 10.0), "");
+            f.frame = parent.map(ItemId);
+            f
+        };
+        // Nesting is fine; a frame in itself is not.
+        assert!(fr(2, Some(1)).is_valid());
+        assert!(!fr(1, Some(1)).is_valid());
+        let mut b = Board::from_items(vec![fr(1, None), fr(2, Some(1)), fr(3, Some(2))]).unwrap();
+        let before = b.items().to_vec();
+        // 1 joining its grandchild 3 would close a loop.
+        assert_eq!(
+            b.apply(Command::Replace(vec![fr(1, Some(3))])),
+            Err(BoardError::MembershipCycle(ItemId(1)))
+        );
+        assert_eq!(b.items(), &before[..], "unchanged after the rejection");
+        // Also inside a batch, which rolls back as a whole.
+        let batch = Command::Batch(vec![
+            Command::Move {
+                ids: vec![ItemId(2)],
+                delta: Vec2::new(5.0, 0.0),
+            },
+            Command::Replace(vec![fr(2, Some(3))]),
+        ]);
+        assert!(b.apply(batch).is_err());
+        assert_eq!(b.items(), &before[..]);
+        // Inserting a frame that would close a loop with existing ones.
+        let mut b2 = Board::from_items(vec![fr(2, Some(1))]).unwrap();
+        assert_eq!(
+            b2.apply(Command::Insert(vec![(0, fr(1, Some(2)))])),
+            Err(BoardError::MembershipCycle(ItemId(1)))
+        );
+        assert_eq!(b2.items().len(), 1);
+        // Loading a cyclic board fails; a dangling reference doesn't count.
+        assert!(Board::from_items(vec![fr(1, Some(2)), fr(2, Some(1))]).is_err());
+        assert!(Board::from_items(vec![fr(1, Some(9))]).is_ok());
+        assert_eq!(membership_cycle(&[fr(1, Some(2)), fr(2, Some(3))]), None);
     }
 
     #[test]

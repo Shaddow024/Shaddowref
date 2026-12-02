@@ -273,6 +273,9 @@ impl WidgetImpl for CanvasWidget {
                     .iter()
                     .filter(|i| on_top && drag_ids.contains(&i.id)),
             );
+        // Nesting depth of each frame (alternating box shades).
+        let depths = shaddowref_core::frames::frame_depths(&board);
+        let depth_of = |id| depths.get(&id).copied().unwrap_or(0);
         // An uncommitted shape (arrow being drawn, endpoint being dragged).
         let sketch = self.sketch.borrow();
         // The frame whose title is being edited (its entry shows the title).
@@ -311,10 +314,11 @@ impl WidgetImpl for CanvasWidget {
             if crop.is_none() && selection.contains(&item.id) && item.as_arrow().is_some() {
                 crate::features::arrows::draw_highlight(snapshot, &shown_item, &camera);
             }
-            super::render::draw_item(snapshot, &shown_item, &textures, &camera, filter);
+            let depth = depth_of(item.id);
+            super::render::draw_item(snapshot, &shown_item, &textures, &camera, filter, depth);
         }
         if let Some(s) = sketch.as_ref().filter(|s| board.item(s.id).is_none()) {
-            super::render::draw_item(snapshot, s, &textures, &camera, filter);
+            super::render::draw_item(snapshot, s, &textures, &camera, filter, 0);
         }
 
         if let Some(item) = &editing {

@@ -16,8 +16,8 @@ compositor (it runs on other Wayland compositors too).
   with full undo/redo. Dragging to the window edge scrolls the view; `Esc` or a right-click cancels a drag.
 - **Image adjustments**: rotate in 90° steps, flip, crop, grayscale. None of them change the original image.
 - **Text notes** with font, size, bold, italic and underline.
-- **Frames** that group elements (Blender-style: members move with the frame, and the frame grows to fit them),
-  plus **arrows**.
+- **Frames** that group elements (Blender-style: members move with the frame, and the frame grows to fit them).
+  Frames nest, with alternating dark and lighter shades. Plus **arrows**.
 - **Auto-arrange** the selection, all images, or the contents of a frame.
 - **Export** the board as PNG.
 - **Copy and drag out**: `Ctrl+C` copies the selection (a single image as its original file),

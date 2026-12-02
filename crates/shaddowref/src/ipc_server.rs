@@ -425,6 +425,21 @@ fn check_command(items: &[Item], cmd: &Command) -> Result<(), IpcError> {
     board.apply(cmd.clone()).map(|_| ()).map_err(board_error)
 }
 
+/// `update_items` as one command: replace the items, then (if memberships changed) put
+/// every frame above its parent frame again. Fails like the replace would (e.g. a frame put
+/// inside itself or one of its descendants).
+fn update_command(items: &[Item], changed: Vec<Item>) -> Result<Command, IpcError> {
+    let mut board = Board::from_items(items.to_vec()).map_err(board_error)?;
+    let replace = Command::Replace(changed);
+    board.apply(replace.clone()).map_err(board_error)?;
+    Ok(
+        match shaddowref_core::frames::order_frames_above_parents(&board) {
+            Some(order) => Command::Batch(vec![replace, Command::Reorder(order)]),
+            None => replace,
+        },
+    )
+}
+
 fn check_point(p: Vec2, what: &str) -> Result<Vec2, IpcError> {
     if p.x.is_finite() && p.y.is_finite() {
         Ok(p)
@@ -685,7 +700,7 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
                 .filter(|new| canvas.item(new.id).as_ref() != Some(new))
                 .collect();
             if !changed.is_empty() {
-                apply_checked(&canvas, Command::Replace(changed))?;
+                apply_checked(&canvas, update_command(&canvas.items(), changed)?)?;
             }
             Ok(Response::Done)
         }
@@ -693,14 +708,30 @@ async fn execute(app: &gtk::Application, request: Request) -> Result<Response, I
             let delta = check_point(delta, "delta")?;
             let ids = existing_ids(&canvas.items(), &ids)?;
             if !ids.is_empty() && delta != Vec2::ZERO {
-                apply_checked(&canvas, Command::Move { ids, delta })?;
+                // Like dragging: frames carry what's inside them; frames grow to fit.
+                let board = canvas.imp_board_snapshot();
+                let (moving, _) = shaddowref_core::shapes::drag_targets(&board, &ids);
+                let members = shaddowref_core::frames::drag_roots(&board, &ids);
+                let cmd = shaddowref_core::frames::commit_move(
+                    &board,
+                    &moving,
+                    &members,
+                    delta,
+                    shaddowref_core::frames::Membership::Keep,
+                    false,
+                );
+                if let Some(cmd) = cmd {
+                    apply_checked(&canvas, cmd)?;
+                }
             }
             Ok(Response::Done)
         }
         Request::DeleteItems { ids } => {
             let ids = existing_ids(&canvas.items(), &ids)?;
             if !ids.is_empty() {
-                apply_checked(&canvas, Command::Remove(ids))?;
+                // Members of a deleted frame move up to its parent frame.
+                let cmd = shaddowref_core::frames::remove(&canvas.imp_board_snapshot(), &ids);
+                apply_checked(&canvas, cmd)?;
             }
             Ok(Response::Done)
         }

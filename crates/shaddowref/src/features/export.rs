@@ -168,8 +168,14 @@ fn render_texture(
 
     let snapshot = gtk::Snapshot::new();
     snapshot.append_color(&rgba(config.canvas.background), &viewport);
+    // Frame shades by nesting among the exported elements (a frame exported without its
+    // parent is drawn as top-level).
+    let depths = shaddowref_core::board::Board::from_items(items.to_vec())
+        .map(|b| shaddowref_core::frames::frame_depths(&b))
+        .unwrap_or_default();
     for item in items {
-        draw_item(&snapshot, item, &textures, &camera, filter);
+        let depth = depths.get(&item.id).copied().unwrap_or(0);
+        draw_item(&snapshot, item, &textures, &camera, filter, depth);
     }
     let node = snapshot
         .to_node()

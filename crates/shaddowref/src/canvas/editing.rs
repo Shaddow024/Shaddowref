@@ -179,10 +179,12 @@ impl CanvasWidget {
         });
     }
 
+    /// Delete the selection. Members of a deleted frame move up to its parent frame.
     pub fn delete_selection(&self) {
         let sel = self.selection();
         if !sel.is_empty() {
-            self.apply_command(Command::Remove(sel));
+            let cmd = shaddowref_core::frames::remove(&self.imp().board.borrow(), &sel);
+            self.apply_command(cmd);
         }
     }
 

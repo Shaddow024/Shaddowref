@@ -15,10 +15,32 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-/// Version 3: elements have explicit frame memberships (`"frame"`). Version 2: items are
-/// tagged elements (`"type"`). Version 1: images only, untagged. Older files are migrated on
-/// read.
-pub const FORMAT_VERSION: u32 = 3;
+/// Version 4: frames may be members of frames (nesting); same shape as version 3, but older
+/// apps would reject a frame with a `"frame"` field as invalid, so only boards that actually
+/// nest frames are written as version 4 (older apps then say "saved by a newer Shaddowref"),
+/// everything else stays version 3. Version 3: elements have explicit frame memberships
+/// (`"frame"`). Version 2: items are tagged elements (`"type"`). Version 1: images only,
+/// untagged. Older files are migrated on read.
+pub const FORMAT_VERSION: u32 = 4;
+/// The version written for boards without nested frames.
+const FLAT_FORMAT_VERSION: u32 = 3;
+
+/// The format version `items` need: 4 if a frame belongs to a frame, else 3.
+fn version_for(items: &[Item]) -> u32 {
+    let frames: HashSet<_> = items
+        .iter()
+        .filter(|i| i.as_frame().is_some())
+        .map(|i| i.id)
+        .collect();
+    let nested = items
+        .iter()
+        .any(|i| i.as_frame().is_some() && i.frame.is_some_and(|f| frames.contains(&f)));
+    if nested {
+        FORMAT_VERSION
+    } else {
+        FLAT_FORMAT_VERSION
+    }
+}
 
 /// Value of the `format` marker in `board.json`.
 const FORMAT_MARKER: &str = "shaddowref";
@@ -153,7 +175,7 @@ pub fn write_shref<W: Write + Seek>(
     }
     let manifest = Manifest {
         format: FORMAT_MARKER.to_owned(),
-        version: FORMAT_VERSION,
+        version: version_for(&doc.items),
         view: doc.view,
         items: doc.items.clone(),
         assets: files
@@ -225,6 +247,8 @@ fn read_shref_with_limit<R: Read + Seek>(
     if version < 3 {
         crate::frames::assign_by_containment(&mut items);
     }
+    // Hand-edited files might put a frame inside itself.
+    crate::frames::break_cycles(&mut items);
     let board = Board::from_items(items)?;
     let items = board.items();
     let mut assets = HashMap::new();
@@ -475,6 +499,64 @@ mod tests {
         assert_eq!(back.items[1].frame, Some(crate::board::ItemId(0)));
     }
 
+    fn nested_frames() -> Vec<Item> {
+        let r = |x: f64, w: f64| {
+            crate::geometry::Rect::from_origin_size(Vec2::new(x, x), Vec2::new(w, w))
+        };
+        let outer = Item::frame(crate::board::ItemId(0), r(0.0, 1000.0), "outer");
+        let mut inner = Item::frame(crate::board::ItemId(1), r(100.0, 500.0), "inner");
+        inner.frame = Some(crate::board::ItemId(0));
+        vec![outer, inner]
+    }
+
+    #[test]
+    fn nested_frames_round_trip_as_version_4_and_flat_boards_stay_version_3() {
+        let save = |items: Vec<Item>| {
+            let doc = Document { items, view: None };
+            let mut cur = std::io::Cursor::new(Vec::new());
+            write_shref(&mut cur, &doc, &HashMap::new()).unwrap();
+            let bytes = cur.into_inner();
+            let mut z = ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+            let mut json = String::new();
+            z.by_name(BOARD_JSON)
+                .unwrap()
+                .read_to_string(&mut json)
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+            (v["version"].as_u64().unwrap(), bytes)
+        };
+        let (version, bytes) = save(nested_frames());
+        assert_eq!(version, 4);
+        let (back, _) = read_vec(bytes).unwrap();
+        assert_eq!(back.items, nested_frames());
+        let mut flat = nested_frames();
+        flat[1].frame = None;
+        assert_eq!(
+            save(flat).0,
+            3,
+            "older apps can still open boards without nesting"
+        );
+    }
+
+    #[test]
+    fn membership_cycles_in_a_file_are_broken_on_read() {
+        let mut items = nested_frames();
+        items[0].frame = Some(crate::board::ItemId(1));
+        let json = manifest_json(FORMAT_VERSION, &items, &[]);
+        let (back, _) = read_vec(raw_zip(&[(BOARD_JSON, &json)])).unwrap();
+        let cyclic = back.items.iter().filter(|i| i.frame.is_some()).count();
+        assert_eq!(cyclic, 1, "one link of the loop is dropped");
+    }
+
+    #[test]
+    fn older_boards_nest_frames_by_containment() {
+        let mut items = nested_frames();
+        items[1].frame = None;
+        let json = manifest_json(2, &items, &[]);
+        let (back, _) = read_vec(raw_zip(&[(BOARD_JSON, &json)])).unwrap();
+        assert_eq!(back.items[1].frame, Some(crate::board::ItemId(0)));
+    }
+
     #[test]
     fn version_1_boards_are_migrated() {
         let json = br#"{"format":"shaddowref","version":1,"view":null,
@@ -597,7 +679,7 @@ mod tests {
         assert!(json.contains('\n'), "board.json should be pretty-printed");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["format"], "shaddowref");
-        assert_eq!(v["version"], FORMAT_VERSION);
+        assert_eq!(v["version"], FLAT_FORMAT_VERSION);
         assert_eq!(v["view"]["zoom"], 1.7);
         assert_eq!(v["assets"].as_array().unwrap().len(), 3);
     }

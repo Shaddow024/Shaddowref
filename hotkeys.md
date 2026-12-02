@@ -78,7 +78,7 @@ The file actions come last:
 Every board change (add, move, scale, delete, reorder) is one undo step; a whole drag is a single step.
 
 Duplicating (`ctrl+d`) selects the copies, offset down-right by one grid step (a coarser grid multiple when
-zoomed out, so they're always visibly apart). A copied frame brings its members, and their copies belong to the
+zoomed out, so they're always visibly apart). A copied frame brings its members (nested frames included), and their copies belong to the
 new frame. A copied element whose frame wasn't copied stays in that frame, which grows to fit. Copies go on top
 of everything (copied frames right above their originals, so frames stay at the back). Copied images keep their
 file name; their "added" time is the time of the copy.
@@ -130,6 +130,13 @@ They work like frames in Blender's node editor: elements are **members** of a fr
 - Dragging a frame moves its members along. `space a` with only frames selected arranges each frame's
   members inside it and fits the frame; arranging everything leaves framed elements alone.
 - `space f` with a selection makes those elements the members of the new frame.
+- **Frames nest**: drop a frame on another frame (or `space f` around frames) and it becomes a member,
+  drawn above its parent. Moving a frame moves everything inside it, nested frames included, and a growing
+  frame grows its parents too. If the selection all belongs to one frame, `space f` nests the new frame
+  inside that one. A frame can't go inside itself or one of its own nested frames.
+- Like Blender, nested frames alternate shades: top-level frames are really dark, the next level a bit
+  lighter, the one inside that dark again, and so on.
+- Deleting a frame keeps its members; they move up to the frame it was in (if any).
 
 Click a frame's border or header to select it (clicking inside reaches its members). `Return` or double-clicking the header edits the title. The title's font, size,
 bold, italic and underline are set in the info bar (or with the shortcuts above), just like a note's text.
