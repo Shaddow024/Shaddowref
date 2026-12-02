@@ -46,6 +46,33 @@ fn outline_rounded(snapshot: &gtk::Snapshot, r: &Rect, radius: f32, width: f32, 
 
 /// Corner radius of the rubber-band selection box (pixels).
 const RUBBER_RADIUS: f32 = 4.0;
+/// Edge-handle bars of a lone selected frame: length and thickness (pixels).
+const EDGE_HANDLE_LEN: f64 = 18.0;
+const EDGE_HANDLE_THICK: f64 = 4.0;
+
+/// Small accent bars at the middle of each edge of `r` (screen), marking a lone selected
+/// frame's edge resize handles. Left out on edges too short to hold them next to the
+/// corner handles.
+fn draw_edge_handles(snapshot: &gtk::Snapshot, r: &Rect) {
+    use shaddowref_core::edit::ResizeHandle;
+    for h in ResizeHandle::EDGES {
+        let horizontal = matches!(h, ResizeHandle::Top | ResizeHandle::Bottom);
+        let edge_len = if horizontal { r.width() } else { r.height() };
+        if edge_len < EDGE_HANDLE_LEN + 3.0 * HANDLE_SIZE {
+            continue;
+        }
+        let size = if horizontal {
+            Vec2::new(EDGE_HANDLE_LEN, EDGE_HANDLE_THICK)
+        } else {
+            Vec2::new(EDGE_HANDLE_THICK, EDGE_HANDLE_LEN)
+        };
+        let bar = Rect::from_origin_size(h.of(r) - size / 2.0, size);
+        let rounded = gsk::RoundedRect::from_rect(grect(&bar), (EDGE_HANDLE_THICK / 2.0) as f32);
+        snapshot.push_rounded_clip(&rounded);
+        snapshot.append_color(&accent(1.0), &grect(&bar));
+        snapshot.pop();
+    }
+}
 
 #[derive(Default)]
 pub struct CanvasWidget {
@@ -365,6 +392,12 @@ impl WidgetImpl for CanvasWidget {
             (_, Some(group)) => {
                 if selected_items.len() > 1 {
                     outline(snapshot, &group, 1.0, accent(0.6));
+                }
+                // A lone frame resizes freely: small accent bars mark its edge handles too.
+                if let [frame] = &selected_items[..]
+                    && frame.as_frame().is_some()
+                {
+                    draw_edge_handles(snapshot, &group);
                 }
                 for c in Corner::ALL {
                     let center = c.of(&group);

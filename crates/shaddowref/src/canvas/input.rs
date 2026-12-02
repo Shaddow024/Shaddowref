@@ -3,6 +3,8 @@
 //! - Mouse wheel: zoom at cursor
 //! - Touchpad two-finger scroll: pan; Ctrl+scroll or pinch: zoom
 //! - Left: select / move / scale (corner handles) / rubber band; see `Drag`
+//! - A lone selected frame resizes freely instead of scaling: its corners and edges are
+//!   handles (`Drag::ResizeFrame`); it can't shrink below its contents, Ctrl snaps
 //! - Middle-drag, or Space + left-drag: pan
 //! - Alt + left-drag on an image: drag it out to another program (`features::drag_out`)
 //! - Double-click a note: edit it in place (`features::notes`); while editing, the canvas
@@ -28,7 +30,9 @@ use gtk4 as gtk;
 use shaddowref_core::board::ItemId;
 use shaddowref_core::crop::CropHandle;
 use shaddowref_core::edge_scroll;
-use shaddowref_core::edit::{Corner, Preview, commit_drag, corner_at, scale_factor_for_drag};
+use shaddowref_core::edit::{
+    Corner, Preview, ResizeHandle, commit_drag, corner_at, resize_handle_at, scale_factor_for_drag,
+};
 use shaddowref_core::geometry::{Rect, Vec2};
 use shaddowref_core::keymap::{Action, KeyCombo, Modifiers, Step};
 use shaddowref_core::leader::Outcome;
@@ -107,6 +111,12 @@ pub enum Drag {
         anchor: Vec2,
         corner: Vec2,
     },
+    /// Freely resizing frame `id` by `handle`; `start` is its rectangle (world) at the press.
+    ResizeFrame {
+        id: ItemId,
+        handle: ResizeHandle,
+        start: Rect,
+    },
     /// Rubber-band selection from world point `start`; `base` is kept (Shift). `before` is
     /// the selection before the press (restored on cancel).
     Rubber {
@@ -139,6 +149,7 @@ impl Drag {
             self,
             Drag::Move { .. }
                 | Drag::Scale { .. }
+                | Drag::ResizeFrame { .. }
                 | Drag::Rubber { .. }
                 | Drag::ArrowEnd { .. }
                 | Drag::DrawArrow { .. }
@@ -151,6 +162,7 @@ impl Drag {
             self,
             Drag::Move { moved: true, .. }
                 | Drag::Scale { .. }
+                | Drag::ResizeFrame { .. }
                 | Drag::Rubber { .. }
                 | Drag::ArrowEnd { .. }
                 | Drag::DrawArrow { .. }
@@ -171,6 +183,8 @@ pub enum Click {
 const CLICK_SLOP: f64 = 3.0;
 /// Hit radius around selection corner handles (pixels).
 const HANDLE_HIT_RADIUS: f64 = 10.0;
+/// How close (pixels, either side) to a lone selected frame's edge grabs that edge.
+const EDGE_HIT_PX: f64 = 5.0;
 /// Smallest scale factor a single handle drag may apply.
 const MIN_DRAG_SCALE: f64 = 0.02;
 
@@ -193,8 +207,38 @@ fn move_delta(c: &CanvasWidget, pointer: Vec2, snap: bool) -> Vec2 {
     }
 }
 
-/// Re-show the move preview for the last pointer position (e.g. after Ctrl changed).
-fn refresh_move_preview(c: &CanvasWidget, snap: bool) {
+/// The rectangle of frame `id` while resizing it by `handle` (it was `start` at the press)
+/// with the pointer at screen point `pointer`. The grabbed side keeps its distance to the
+/// pointer (the world point under the pointer now minus the one at the press, so it stays
+/// right when the view scrolls mid-drag); with `snap` (Ctrl held) it lands on the grid.
+fn resize_rect(
+    c: &CanvasWidget,
+    id: ItemId,
+    handle: ResizeHandle,
+    start: Rect,
+    pointer: Vec2,
+    snap: bool,
+) -> Rect {
+    use shaddowref_core::frames;
+    let imp = c.imp();
+    let Some(press) = imp.move_press.get() else {
+        return start;
+    };
+    let mut target = handle.of(&start) + (c.screen_to_world(pointer) - press);
+    if snap {
+        let size = imp.config.borrow().canvas.grid_size;
+        target = shaddowref_core::grid::snap_point(target, size);
+    }
+    let board = imp.board.borrow();
+    let Some(f) = board.item(id).and_then(|it| it.as_frame()) else {
+        return start;
+    };
+    let min_rect = frames::content_rect(&board, id);
+    frames::resized_rect(start, handle, target, min_rect, frames::min_size(f))
+}
+
+/// Re-show the move/resize preview for the last pointer position (e.g. after Ctrl changed).
+fn refresh_snap_preview(c: &CanvasWidget, snap: bool) {
     let imp = c.imp();
     imp.drag_snap.set(snap);
     if matches!(imp.preview.get(), Some(Preview::Move(_))) {
@@ -202,6 +246,20 @@ fn refresh_move_preview(c: &CanvasWidget, snap: bool) {
         imp.preview.set(Some(Preview::Move(delta)));
         c.queue_draw();
     }
+    let drag = imp.drag.borrow().clone();
+    if let Drag::ResizeFrame { id, handle, start } = drag {
+        let rect = resize_rect(c, id, handle, start, imp.drag_pointer.get(), snap);
+        imp.preview.set(Some(Preview::ResizeFrame { id, rect }));
+        c.queue_draw();
+    }
+}
+
+/// Whether Ctrl changes the preview of `drag` (it snaps to the grid).
+fn snaps(drag: &Drag) -> bool {
+    matches!(
+        drag,
+        Drag::Move { moved: true, .. } | Drag::ResizeFrame { .. }
+    )
 }
 
 fn ctrl_held(state: gdk::ModifierType) -> bool {
@@ -217,6 +275,25 @@ impl CanvasWidget {
         }
         let r = self.world_rect_to_screen(&self.selection_world_rect()?);
         corner_at(&r, p, HANDLE_HIT_RADIUS)
+    }
+
+    /// The free-resize handle of the lone selected frame under screen point `p`: its id,
+    /// the handle, and its rectangle (world).
+    fn frame_handle_at(&self, p: Vec2) -> Option<(ItemId, ResizeHandle, Rect)> {
+        let id = match self.imp().selection.borrow().as_slice() {
+            [id] => *id,
+            _ => return None,
+        };
+        let rect = self
+            .imp()
+            .board
+            .borrow()
+            .item(id)
+            .filter(|it| it.as_frame().is_some())?
+            .bounds();
+        let screen = self.world_rect_to_screen(&rect);
+        let handle = resize_handle_at(&screen, p, HANDLE_HIT_RADIUS, EDGE_HIT_PX)?;
+        Some((id, handle, rect))
     }
 
     /// Resize cursor over handles, default elsewhere. Only while idle.
@@ -236,6 +313,10 @@ impl CanvasWidget {
             self.set_cursor_from_name(Some("move"));
             return;
         }
+        if let Some((_, handle, _)) = self.frame_handle_at(p) {
+            self.set_cursor_from_name(Some(handle.cursor()));
+            return;
+        }
         let cursor = self.handle_at(p).map(|c| match c {
             Corner::TopLeft | Corner::BottomRight => "nwse-resize",
             Corner::TopRight | Corner::BottomLeft => "nesw-resize",
@@ -247,6 +328,9 @@ impl CanvasWidget {
     fn begin_primary(&self, p: Vec2, shift: bool) -> Drag {
         if let Some((id, end)) = arrows::handle_at(self, p) {
             return Drag::ArrowEnd { id, end };
+        }
+        if let Some((id, handle, start)) = self.frame_handle_at(p) {
+            return Drag::ResizeFrame { id, handle, start };
         }
         if let Some(corner) = self.handle_at(p)
             && let Some(sel) = self.selection_world_rect()
@@ -358,6 +442,11 @@ fn update_drag(c: &CanvasWidget, start: Vec2) {
             let world = c.screen_to_world(pointer);
             let factor = scale_factor_for_drag(anchor, corner, world, MIN_DRAG_SCALE);
             imp.preview.set(Some(Preview::Scale { anchor, factor }));
+            c.queue_draw();
+        }
+        Drag::ResizeFrame { id, handle, start } => {
+            let rect = resize_rect(c, id, handle, start, pointer, imp.drag_snap.get());
+            imp.preview.set(Some(Preview::ResizeFrame { id, rect }));
             c.queue_draw();
         }
         Drag::Crop {
@@ -608,6 +697,10 @@ fn install_drag(canvas: &CanvasWidget) {
             Drag::Scale { .. } => {
                 imp.drag_ids.replace(c.selection());
             }
+            Drag::ResizeFrame { id, .. } => {
+                imp.drag_ids.replace(vec![*id]);
+                imp.move_press.set(Some(c.screen_to_world(press)));
+            }
             _ => {}
         }
         imp.drag.replace(tool);
@@ -677,6 +770,19 @@ fn install_drag(canvas: &CanvasWidget) {
                     if let Some(cmd) = cmd {
                         // Resized notes get their height re-fitted to the text, same step.
                         c.apply_command(notes::refit_command(cmd));
+                    }
+                }
+            }
+            Drag::ResizeFrame { id, handle, start } => {
+                if imp.preview.take().is_some() {
+                    // Same rule as the preview, with the final pointer and Ctrl state.
+                    let pointer = end.unwrap_or_else(|| imp.drag_pointer.get());
+                    let snap = ctrl_held(g.current_event_state());
+                    let rect = resize_rect(&c, id, handle, start, pointer, snap);
+                    let cmd =
+                        Preview::ResizeFrame { id, rect }.to_command(&imp.board.borrow(), &[]);
+                    if let Some(cmd) = cmd {
+                        c.apply_command(cmd);
                     }
                 }
             }
@@ -841,9 +947,11 @@ fn install_keys(canvas: &CanvasWidget) {
             c.queue_draw();
             return glib::Propagation::Stop;
         }
-        // Ctrl pressed while moving: snap the preview right away (not only on the next motion).
-        if moving && matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
-            refresh_move_preview(&c, true);
+        // Ctrl pressed while moving/resizing: snap the preview right away (not only on the
+        // next motion).
+        let snapping = snaps(&c.imp().drag.borrow());
+        if snapping && matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+            refresh_snap_preview(&c, true);
             return glib::Propagation::Stop;
         }
         // No other shortcuts mid-drag (Ctrl is held for snapping, so ctrl+z/v/… would otherwise
@@ -904,9 +1012,9 @@ fn install_keys(canvas: &CanvasWidget) {
     keys.connect_key_released(move |_, key, _, _| {
         if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R)
             && let Some(c) = w.upgrade()
-            && matches!(*c.imp().drag.borrow(), Drag::Move { moved: true, .. })
+            && snaps(&c.imp().drag.borrow())
         {
-            refresh_move_preview(&c, false);
+            refresh_snap_preview(&c, false);
             return;
         }
         if key == gdk::Key::space

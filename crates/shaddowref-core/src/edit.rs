@@ -48,6 +48,107 @@ pub fn corner_at(r: &Rect, p: Vec2, radius: f64) -> Option<Corner> {
         .map(|(c, _)| c)
 }
 
+/// A free-resize handle of a rectangle: a corner moves two sides, an edge one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeHandle {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+impl ResizeHandle {
+    pub const CORNERS: [ResizeHandle; 4] = [
+        ResizeHandle::TopLeft,
+        ResizeHandle::TopRight,
+        ResizeHandle::BottomLeft,
+        ResizeHandle::BottomRight,
+    ];
+    pub const EDGES: [ResizeHandle; 4] = [
+        ResizeHandle::Top,
+        ResizeHandle::Right,
+        ResizeHandle::Bottom,
+        ResizeHandle::Left,
+    ];
+
+    /// Which sides of the rectangle this handle moves: (left, top, right, bottom).
+    pub fn sides(self) -> (bool, bool, bool, bool) {
+        use ResizeHandle::*;
+        match self {
+            TopLeft => (true, true, false, false),
+            Top => (false, true, false, false),
+            TopRight => (false, true, true, false),
+            Right => (false, false, true, false),
+            BottomRight => (false, false, true, true),
+            Bottom => (false, false, false, true),
+            BottomLeft => (true, false, false, true),
+            Left => (true, false, false, false),
+        }
+    }
+
+    /// Where the handle sits on `r`: a corner, or the middle of an edge.
+    pub fn of(self, r: &Rect) -> Vec2 {
+        let (l, t, right, b) = self.sides();
+        let x = match (l, right) {
+            (true, _) => r.min.x,
+            (_, true) => r.max.x,
+            _ => r.center().x,
+        };
+        let y = match (t, b) {
+            (true, _) => r.min.y,
+            (_, true) => r.max.y,
+            _ => r.center().y,
+        };
+        Vec2::new(x, y)
+    }
+
+    /// CSS cursor name for hovering this handle.
+    pub fn cursor(self) -> &'static str {
+        use ResizeHandle::*;
+        match self {
+            Top | Bottom => "ns-resize",
+            Left | Right => "ew-resize",
+            TopLeft | BottomRight => "nwse-resize",
+            TopRight | BottomLeft => "nesw-resize",
+        }
+    }
+}
+
+/// The resize handle of `r` under `p` (same space, e.g. screen): a corner within
+/// `corner_radius` first, then an edge within `edge_tolerance` of its line (between the
+/// corners, inside or outside the rectangle).
+pub fn resize_handle_at(
+    r: &Rect,
+    p: Vec2,
+    corner_radius: f64,
+    edge_tolerance: f64,
+) -> Option<ResizeHandle> {
+    let corner = ResizeHandle::CORNERS
+        .into_iter()
+        .map(|h| (h, (h.of(r) - p).length()))
+        .filter(|(_, d)| *d <= corner_radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((h, _)) = corner {
+        return Some(h);
+    }
+    let along_x = (r.min.x..=r.max.x).contains(&p.x);
+    let along_y = (r.min.y..=r.max.y).contains(&p.y);
+    [
+        (ResizeHandle::Top, (p.y - r.min.y).abs(), along_x),
+        (ResizeHandle::Bottom, (p.y - r.max.y).abs(), along_x),
+        (ResizeHandle::Left, (p.x - r.min.x).abs(), along_y),
+        (ResizeHandle::Right, (p.x - r.max.x).abs(), along_y),
+    ]
+    .into_iter()
+    .filter(|(_, d, along)| *along && *d <= edge_tolerance)
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map(|(h, _, _)| h)
+}
+
 /// Uniform scale factor when dragging `corner` (initially at `corner_start`) to `pointer`
 /// while `anchor` stays fixed: the pointer's projection onto the anchor→corner diagonal.
 /// Never below `min_factor`.
@@ -101,7 +202,16 @@ pub fn flipped(item: &Item, horizontal: bool) -> Item {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Preview {
     Move(Vec2),
-    Scale { anchor: Vec2, factor: f64 },
+    Scale {
+        anchor: Vec2,
+        factor: f64,
+    },
+    /// Frame `id` freely resized to `rect` (world). Only that frame changes; committing
+    /// grows its ancestors if needed (see `frames::resize_command`).
+    ResizeFrame {
+        id: ItemId,
+        rect: Rect,
+    },
 }
 
 impl Preview {
@@ -114,11 +224,19 @@ impl Preview {
                 it
             }
             Preview::Scale { anchor, factor } => item.resized_about(anchor, factor),
+            Preview::ResizeFrame { id, rect } if item.id == id => {
+                crate::frames::with_rect(item, rect)
+            }
+            Preview::ResizeFrame { .. } => item.clone(),
         }
     }
 
-    /// The command that commits this preview for `ids`. `None` if it would change nothing.
+    /// The command that commits this preview for `ids` (`ResizeFrame` names its frame and
+    /// ignores them). `None` if it would change nothing.
     pub fn to_command(&self, board: &Board, ids: &[ItemId]) -> Option<Command> {
+        if let Preview::ResizeFrame { id, rect } = *self {
+            return crate::frames::resize_command(board, id, rect);
+        }
         if ids.is_empty() {
             return None;
         }
@@ -141,6 +259,7 @@ impl Preview {
                     .collect();
                 (!items.is_empty()).then_some(Command::Replace(items))
             }
+            Preview::ResizeFrame { .. } => None, // handled above
         }
     }
 }
@@ -315,6 +434,90 @@ mod tests {
             scale_factor_for_drag(a, a, Vec2::new(10.0, 10.0), 0.05),
             1.0
         );
+    }
+
+    #[test]
+    fn resize_handles_sit_on_corners_and_edge_middles() {
+        let r = rect(); // 10,20 .. 110,70
+        use ResizeHandle::*;
+        assert_eq!(TopLeft.of(&r), Vec2::new(10.0, 20.0));
+        assert_eq!(TopRight.of(&r), Vec2::new(110.0, 20.0));
+        assert_eq!(BottomLeft.of(&r), Vec2::new(10.0, 70.0));
+        assert_eq!(BottomRight.of(&r), Vec2::new(110.0, 70.0));
+        assert_eq!(Top.of(&r), Vec2::new(60.0, 20.0));
+        assert_eq!(Right.of(&r), Vec2::new(110.0, 45.0));
+        assert_eq!(Bottom.of(&r), Vec2::new(60.0, 70.0));
+        assert_eq!(Left.of(&r), Vec2::new(10.0, 45.0));
+        assert_eq!(Top.sides(), (false, true, false, false));
+        assert_eq!(BottomLeft.sides(), (true, false, false, true));
+        assert_eq!(Left.cursor(), "ew-resize");
+        assert_eq!(Bottom.cursor(), "ns-resize");
+        assert_eq!(TopLeft.cursor(), "nwse-resize");
+        assert_eq!(TopRight.cursor(), "nesw-resize");
+    }
+
+    #[test]
+    fn resize_handle_at_prefers_corners_then_edges() {
+        let r = rect(); // 10,20 .. 110,70
+        use ResizeHandle::*;
+        let at = |x, y| resize_handle_at(&r, Vec2::new(x, y), 10.0, 5.0);
+        assert_eq!(at(108.0, 72.0), Some(BottomRight));
+        assert_eq!(at(60.0, 22.0), Some(Top), "just inside the top edge");
+        assert_eq!(at(60.0, 16.0), Some(Top), "just outside it");
+        assert_eq!(at(113.0, 45.0), Some(Right));
+        assert_eq!(at(9.0, 40.0), Some(Left));
+        assert_eq!(at(60.0, 69.0), Some(Bottom));
+        assert_eq!(at(60.0, 45.0), None, "the middle is not a handle");
+        assert_eq!(at(60.0, 10.0), None, "too far above");
+        assert_eq!(at(130.0, 45.0), None);
+        assert_eq!(
+            at(140.0, 20.0),
+            None,
+            "beyond the corner, along the edge line"
+        );
+    }
+
+    #[test]
+    fn preview_resize_frame_changes_only_that_frame() {
+        let f = Item::frame(
+            ItemId(5),
+            Rect::from_origin_size(Vec2::ZERO, Vec2::new(300.0, 200.0)),
+            "F",
+        );
+        let other = item(1, (10.0, 10.0), 1.0);
+        let r = Rect::from_origin_size(Vec2::new(-50.0, 0.0), Vec2::new(400.0, 120.0));
+        let p = Preview::ResizeFrame {
+            id: ItemId(5),
+            rect: r,
+        };
+        assert_eq!(p.apply_to(&f).bounds(), r);
+        assert_eq!(p.apply_to(&f).as_frame().unwrap().title, "F");
+        assert_eq!(p.apply_to(&other), other);
+
+        let mut b = Board::new();
+        b.apply(Command::AddItem(f.clone())).unwrap();
+        b.apply(Command::AddItem(other.clone())).unwrap();
+        let mut after = b.clone();
+        let inv = after.apply(p.to_command(&b, &[]).unwrap()).unwrap();
+        assert_eq!(after.item(ItemId(5)).unwrap().bounds(), r);
+        assert_eq!(after.item(ItemId(1)), Some(&other));
+        after.apply(inv).unwrap();
+        assert_eq!(after.items(), b.items());
+        let same = Preview::ResizeFrame {
+            id: ItemId(5),
+            rect: f.bounds(),
+        };
+        assert_eq!(same.to_command(&b, &[]), None, "unchanged");
+        let gone = Preview::ResizeFrame {
+            id: ItemId(9),
+            rect: r,
+        };
+        assert_eq!(gone.to_command(&b, &[]), None);
+        let not_frame = Preview::ResizeFrame {
+            id: ItemId(1),
+            rect: r,
+        };
+        assert_eq!(not_frame.to_command(&b, &[]), None);
     }
 
     #[test]

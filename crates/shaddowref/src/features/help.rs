@@ -39,6 +39,10 @@ const MOUSE: &[(&str, &str)] = &[
         "Drag corner handle",
         "Scale (images) / resize text box (notes)",
     ),
+    (
+        "Drag a lone frame's corner / edge",
+        "Resize it freely (Ctrl snaps)",
+    ),
     ("Alt + drag image", "Drag it out to another app"),
     ("Double-click note", "Edit its text"),
     ("Wheel", "Zoom at cursor"),

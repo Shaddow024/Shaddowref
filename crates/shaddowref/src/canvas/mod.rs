@@ -238,6 +238,7 @@ impl CanvasWidget {
                 }
                 Some(parts)
             }
+            input::Drag::ResizeFrame { .. } => Some(vec![cancel(), ("Ctrl", "Snap".to_owned())]),
             input::Drag::Rubber { base, .. } => {
                 let mut parts = vec![cancel()];
                 if base.is_empty() {

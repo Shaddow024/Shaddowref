@@ -46,6 +46,12 @@ pub fn snap_delta(bounds_min: Vec2, delta: Vec2, size: f64) -> Vec2 {
     Vec2::new(snap(target.x), snap(target.y)) - bounds_min
 }
 
+/// `p` moved to the nearest grid point (multiples of `size` on both axes), e.g. the side of
+/// a frame being resized with Ctrl held. An unusable `size` leaves `p` unchanged.
+pub fn snap_point(p: Vec2, size: f64) -> Vec2 {
+    snap_delta(Vec2::ZERO, p, size)
+}
+
 /// The style drawn right now: the configured one, flipped by the runtime toggle
 /// (`space g`). Toggling on a grid configured as `none` shows dots.
 pub fn effective_style(configured: GridStyle, toggled: bool) -> GridStyle {
@@ -70,6 +76,20 @@ pub fn color_for(background: Color, alpha: f64) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snap_point_rounds_to_the_grid() {
+        assert_eq!(
+            snap_point(Vec2::new(24.0, -26.0), 10.0),
+            Vec2::new(20.0, -30.0)
+        );
+        assert_eq!(snap_point(Vec2::new(25.1, 0.0), 50.0), Vec2::new(50.0, 0.0));
+        assert_eq!(snap_point(Vec2::new(3.3, 4.4), 0.0), Vec2::new(3.3, 4.4));
+        assert_eq!(
+            snap_point(Vec2::new(3.3, 4.4), f64::NAN),
+            Vec2::new(3.3, 4.4)
+        );
+    }
 
     #[test]
     fn adaptive_step_keeps_size_when_spaced_enough() {

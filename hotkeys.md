@@ -137,6 +137,10 @@ They work like frames in Blender's node editor: elements are **members** of a fr
 - Like Blender, nested frames alternate shades: top-level frames are really dark, the next level a bit
   lighter, the one inside that dark again, and so on.
 - Deleting a frame keeps its members; they move up to the frame it was in (if any).
+- **Resize a frame freely**: select just the frame and drag one of its corners or edges (the small bars
+  mark the edge middles). Width and height change separately, the members stay where they are, and the
+  frame can't shrink below what's inside it (or below its header). `Ctrl` snaps the dragged sides to the grid.
+  A selection with more than one element scales uniformly with the corner handles, as before.
 
 Click a frame's border or header to select it (clicking inside reaches its members). `Return` or double-clicking the header edits the title. The title's font, size,
 bold, italic and underline are set in the info bar (or with the shortcuts above), just like a note's text.
@@ -191,8 +195,9 @@ Blender-style, e.g. `Esc` Cancel · `Ctrl` Snap · `Shift` Keep order · `F` Joi
 | `Ctrl` while moving | Snap the selection's top-left corner to the grid (`grid_size`, works with the grid hidden) |
 | Left-drag on empty canvas | Rubber-band select (`Shift` adds to the selection) |
 | Left-drag a corner handle | Scale the selection around the opposite corner |
-| `Escape` or right-click while dragging | Cancel the move / scale / rubber band / arrow (nothing changes; also while drawing with the arrow tool, which stays active) |
-| Dragging near the window edge (or past it) | Scroll the view that way, faster the closer to the edge, while moving, scaling, rubber-band selecting or drawing arrows |
+| Left-drag a corner or edge of a lone selected frame | Resize the frame freely (width and height separately; it can't shrink below its contents, `Ctrl` snaps the dragged sides to the grid) |
+| `Escape` or right-click while dragging | Cancel the move / scale / resize / rubber band / arrow (nothing changes; also while drawing with the arrow tool, which stays active) |
+| Dragging near the window edge (or past it) | Scroll the view that way, faster the closer to the edge, while moving, scaling, resizing a frame, rubber-band selecting or drawing arrows |
 | `Alt` + left-drag on image | Drag the image out to another program (the original file; a cropped/rotated/… image as a rendered picture) |
 | Mouse wheel | Zoom at cursor |
 | Middle-drag | Pan |

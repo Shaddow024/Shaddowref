@@ -42,7 +42,91 @@ pub fn exactly_fitted(frame: &Item, content: Rect) -> Item {
     with_rect(frame, rect_around(f, content))
 }
 
-fn with_rect(frame: &Item, r: Rect) -> Item {
+/// The smallest rectangle frame `id` may have: everything inside it (members and their
+/// descendants) with the same padding and header as when fitting. `None` for a frame
+/// without members (or if `id` isn't a frame).
+pub fn content_rect(board: &Board, id: ItemId) -> Option<Rect> {
+    let f = board.item(id)?.as_frame()?;
+    let inside = descendants(board, id);
+    let content = board.bounds_of(&inside)?;
+    Some(rect_around(f, content))
+}
+
+/// The smallest size a frame can be resized to: the header plus as much body again, and
+/// twice the header height wide.
+pub fn min_size(f: &FrameData) -> Vec2 {
+    let h = f.header_height();
+    Vec2::new(2.0 * h, 2.0 * h)
+}
+
+/// The frame rectangle while dragging `handle` of `start` to world point `pointer`: the
+/// grabbed side(s) follow the pointer, the others stay. Width and height change
+/// independently; the rectangle never gets smaller than `min_size`, never stops
+/// containing `min_rect` (the frame's [`content_rect`]), and its sides never cross.
+pub fn resized_rect(
+    start: Rect,
+    handle: crate::edit::ResizeHandle,
+    pointer: Vec2,
+    min_rect: Option<Rect>,
+    min_size: Vec2,
+) -> Rect {
+    if !(pointer.x.is_finite() && pointer.y.is_finite()) {
+        return start;
+    }
+    let (left, top, right, bottom) = handle.sides();
+    let mut out = start;
+    // Each moving side: towards the pointer, but no closer to the opposite side than the
+    // minimum size and never into the contents.
+    if left {
+        let mut limit = start.max.x - min_size.x;
+        if let Some(m) = min_rect {
+            limit = limit.min(m.min.x);
+        }
+        out.min.x = pointer.x.min(limit);
+    }
+    if right {
+        let mut limit = start.min.x + min_size.x;
+        if let Some(m) = min_rect {
+            limit = limit.max(m.max.x);
+        }
+        out.max.x = pointer.x.max(limit);
+    }
+    if top {
+        let mut limit = start.max.y - min_size.y;
+        if let Some(m) = min_rect {
+            limit = limit.min(m.min.y);
+        }
+        out.min.y = pointer.y.min(limit);
+    }
+    if bottom {
+        let mut limit = start.min.y + min_size.y;
+        if let Some(m) = min_rect {
+            limit = limit.max(m.max.y);
+        }
+        out.max.y = pointer.y.max(limit);
+    }
+    out
+}
+
+/// The command for a finished free resize of frame `id` to `rect`, as one undo step: the
+/// frame's new rectangle, plus its ancestors grown to fit it. `None` if `id` isn't a frame
+/// or nothing changes. Members never move.
+pub fn resize_command(board: &Board, id: ItemId, rect: Rect) -> Option<Command> {
+    let frame = board.item(id).filter(|f| f.as_frame().is_some())?;
+    let resized = with_rect(frame, rect);
+    if resized == *frame || !resized.is_valid() {
+        return None;
+    }
+    let mut steps = Steps::new(board);
+    steps.push(Command::Replace(vec![resized]))?;
+    if let Some(p) = live_frame(board, frame) {
+        steps.grow(&[p]);
+    }
+    steps.finish()
+}
+
+/// `frame` with its rectangle set to `r` (non-frames unchanged).
+pub fn with_rect(frame: &Item, r: Rect) -> Item {
     let mut it = frame.clone();
     it.position = r.min;
     if let Some(f) = it.as_frame_mut() {
@@ -1214,6 +1298,137 @@ mod tests {
         break_cycles(&mut items);
         assert!(Board::from_items(items.clone()).is_ok());
         assert_eq!(items[2].frame, Some(ItemId(0)));
+    }
+
+    // ---- free resizing ----
+
+    use crate::edit::ResizeHandle;
+
+    const NO_MIN: Vec2 = Vec2::new(10.0, 10.0);
+
+    #[test]
+    fn resized_rect_moves_only_the_grabbed_sides() {
+        let start = rect(0.0, 0.0, 200.0, 100.0);
+        let p = Vec2::new(300.0, 150.0);
+        let r = |h| resized_rect(start, h, p, None, NO_MIN);
+        assert_eq!(r(ResizeHandle::Right), rect(0.0, 0.0, 300.0, 100.0));
+        assert_eq!(r(ResizeHandle::Bottom), rect(0.0, 0.0, 200.0, 150.0));
+        assert_eq!(r(ResizeHandle::BottomRight), rect(0.0, 0.0, 300.0, 150.0));
+        let q = Vec2::new(-50.0, -20.0);
+        let r = |h| resized_rect(start, h, q, None, NO_MIN);
+        assert_eq!(r(ResizeHandle::Left), rect(-50.0, 0.0, 250.0, 100.0));
+        assert_eq!(r(ResizeHandle::Top), rect(0.0, -20.0, 200.0, 120.0));
+        assert_eq!(r(ResizeHandle::TopLeft), rect(-50.0, -20.0, 250.0, 120.0));
+        assert_eq!(
+            resized_rect(
+                start,
+                ResizeHandle::TopRight,
+                Vec2::new(250.0, 30.0),
+                None,
+                NO_MIN
+            ),
+            rect(0.0, 30.0, 250.0, 70.0),
+            "width and height change independently"
+        );
+    }
+
+    #[test]
+    fn resized_rect_keeps_a_minimum_size_and_sides_never_cross() {
+        let start = rect(0.0, 0.0, 200.0, 100.0);
+        let min = Vec2::new(40.0, 30.0);
+        assert_eq!(
+            resized_rect(
+                start,
+                ResizeHandle::Right,
+                Vec2::new(-500.0, 0.0),
+                None,
+                min
+            ),
+            rect(0.0, 0.0, 40.0, 100.0)
+        );
+        assert_eq!(
+            resized_rect(
+                start,
+                ResizeHandle::TopLeft,
+                Vec2::new(900.0, 900.0),
+                None,
+                min
+            ),
+            rect(160.0, 70.0, 40.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn resized_rect_never_shrinks_below_its_contents() {
+        let start = rect(0.0, 0.0, 500.0, 400.0);
+        let content = rect(100.0, 50.0, 200.0, 150.0); // 100..300 x 50..200
+        let r = |h, x, y| resized_rect(start, h, Vec2::new(x, y), Some(content), NO_MIN);
+        assert_eq!(
+            r(ResizeHandle::Right, 150.0, 0.0),
+            rect(0.0, 0.0, 300.0, 400.0)
+        );
+        assert_eq!(
+            r(ResizeHandle::Left, 250.0, 0.0),
+            rect(100.0, 0.0, 400.0, 400.0)
+        );
+        assert_eq!(
+            r(ResizeHandle::Top, 0.0, 120.0),
+            rect(0.0, 50.0, 500.0, 350.0)
+        );
+        assert_eq!(
+            r(ResizeHandle::BottomRight, 120.0, 60.0),
+            rect(0.0, 0.0, 300.0, 200.0)
+        );
+        // Growing is free.
+        assert_eq!(
+            r(ResizeHandle::Right, 900.0, 0.0),
+            rect(0.0, 0.0, 900.0, 400.0)
+        );
+        // Garbage input leaves the frame as it was.
+        assert_eq!(r(ResizeHandle::Right, f64::NAN, 0.0), start);
+    }
+
+    #[test]
+    fn content_rect_holds_members_and_descendants_with_header_and_padding() {
+        let b = nested();
+        let f0 = b.item(ItemId(0)).unwrap().as_frame().unwrap().clone();
+        // Frame 0 holds frame 1 (100..700) and image 4 (800..900 x 800..850).
+        let want = rect_around(&f0, rect(100.0, 100.0, 800.0, 750.0));
+        assert_eq!(content_rect(&b, ItemId(0)), Some(want));
+        assert_eq!(content_rect(&b, ItemId(5)), None, "no members");
+        assert_eq!(content_rect(&b, ItemId(3)), None, "not a frame");
+        let m = min_size(&f0);
+        assert_eq!(m, Vec2::new(2.0, 2.0) * f0.header_height());
+    }
+
+    #[test]
+    fn resize_command_changes_the_frame_and_grows_its_parents() {
+        let b = nested();
+        // Frame 2 (200..500) inside 1 (100..700) inside 0 (0..1000): grow 2 far right.
+        let r = rect(200.0, 200.0, 2000.0, 300.0);
+        let cmd = resize_command(&b, ItemId(2), r).unwrap();
+        let mut after = b.clone();
+        let inv = after.apply(cmd).unwrap();
+        assert_eq!(after.item(ItemId(2)).unwrap().bounds(), r);
+        assert!(inside(&after, 1, 2) && inside(&after, 0, 1), "parents grew");
+        assert_eq!(
+            after.item(ItemId(3)).unwrap(),
+            b.item(ItemId(3)).unwrap(),
+            "members don't move"
+        );
+        after.apply(inv).unwrap();
+        assert_eq!(after.items(), b.items(), "one undo step");
+        // Shrinking leaves the parents alone.
+        let small = rect(240.0, 250.0, 150.0, 120.0);
+        let after = apply(&b, resize_command(&b, ItemId(2), small).unwrap());
+        assert_eq!(after.item(ItemId(2)).unwrap().bounds(), small);
+        assert_eq!(
+            after.item(ItemId(1)).unwrap().bounds(),
+            b.item(ItemId(1)).unwrap().bounds()
+        );
+        let same = b.item(ItemId(2)).unwrap().bounds();
+        assert_eq!(resize_command(&b, ItemId(2), same), None);
+        assert_eq!(resize_command(&b, ItemId(3), small), None, "not a frame");
     }
 
     #[test]
