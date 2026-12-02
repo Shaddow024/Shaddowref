@@ -58,7 +58,9 @@ refresh_caches() {
     [[ -n $DESTDIR ]] && return 0
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$share/applications" || true
     command -v update-mime-database >/dev/null && update-mime-database "$share/mime" || true
-    if command -v gtk4-update-icon-cache >/dev/null && [[ -f $share/icons/hicolor/index.theme ]]; then
+    # -t: a user prefix (~/.local) usually has no hicolor index.theme; refresh the cache
+    # anyway, or a stale one can hide the new icon.
+    if command -v gtk4-update-icon-cache >/dev/null && [[ -d $share/icons/hicolor ]]; then
         gtk4-update-icon-cache -q -t -f "$share/icons/hicolor" || true
     fi
 }

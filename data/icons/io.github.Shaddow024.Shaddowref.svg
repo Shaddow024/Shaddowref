@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1080 1080">
+  <defs>
+    <style>
+      .cls-1{fill:url(#New_Gradient_Swatch_1)}
+      .cls-2{fill:url(#Ocean)}
+    </style>
+    <filter id="filter-1" filterUnits="userSpaceOnUse" x="63.576" y="63.576" width="952.848" height="952.848" data-vc-blend="screen" color-interpolation-filters="sRGB"><feComponentTransfer in="SourceAlpha"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer><feGaussianBlur stdDeviation="12" result="glow"/><feFlood flood-color="#ffffff" flood-opacity="0.75"/><feComposite in2="glow" operator="in"/><feComposite in2="SourceAlpha" operator="in" result="paint"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="paint"/></feMerge></filter>
+    <radialGradient id="New_Gradient_Swatch_1" cx="540" cy="540" r="474.424" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4d4d4d"/>
+      <stop offset="1" stop-color="#000000"/>
+    </radialGradient>
+    <filter id="filter-2" filterUnits="userSpaceOnUse" x="238.085" y="298.126" width="603.831" height="483.747" data-vc-blend="screen" color-interpolation-filters="sRGB"><feComponentTransfer in="SourceAlpha"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer><feGaussianBlur stdDeviation="8" result="glow"/><feFlood flood-color="#ffffff" flood-opacity="0.75"/><feComposite in2="glow" operator="in"/><feComposite in2="SourceAlpha" operator="in" result="paint"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="paint"/></feMerge></filter>
+    <filter id="filter-3" filterUnits="userSpaceOnUse" x="238.085" y="298.126" width="603.831" height="483.747" data-vc-blend="multiply" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/><feOffset dx="7" dy="7" result="shadow"/><feFlood flood-color="#000000" flood-opacity="0.75"/><feComposite in2="shadow" operator="in" result="paint"/><feMerge><feMergeNode in="paint"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <linearGradient id="Ocean" x1="254.585" y1="230.583" x2="1096.533" y2="1076.149" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#29abe2"/>
+      <stop offset="1" stop-color="#2e3192"/>
+    </linearGradient>
+  </defs>
+  <title>Untitled-1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="Layer_2" data-name="Layer 2" data-vc-layer="sublayer">
+      <g filter="url(#filter-1)">
+        <path d="M129.576 65.576 L950.424 65.576 C985.77 65.576 1014.424 94.23 1014.424 129.576 L1014.424 950.424 C1014.424 985.77 985.77 1014.424 950.424 1014.424 L129.576 1014.424 C94.23 1014.424 65.576 985.77 65.576 950.424 L65.576 129.576 C65.576 94.23 94.23 65.576 129.576 65.576 Z" class="cls-1"/>
+      </g>
+    </g>
+    <g filter="url(#filter-2)">
+      <g filter="url(#filter-3)">
+        <path d="M254.585 330.231 C254.585 321.613 261.571 314.626 270.19 314.626 L809.81 314.626 C818.429 314.626 825.415 321.613 825.415 330.231 L825.415 639.539 C825.415 645.062 822.148 646.478 818.118 642.702 L651.718 486.796 C647.687 483.019 641.072 482.93 636.941 486.596 L512.673 596.884 C508.542 600.55 501.789 600.614 497.59 597.027 L429.261 538.663 C425.061 535.076 417.947 534.674 413.37 537.766 L262.871 639.418 C258.295 642.51 254.585 640.538 254.585 635.016 Z M452.983 372.057 C427.993 372.057 407.734 392.316 407.734 417.306 C407.734 442.296 427.993 462.555 452.983 462.555 C477.973 462.555 498.232 442.296 498.232 417.306 C498.232 392.316 477.973 372.057 452.983 372.057 Z M254.585 675.908 C254.585 670.385 259.062 665.87 264.584 665.823 L815.416 661.142 C820.938 661.095 825.415 665.534 825.415 671.057 L825.415 749.769 C825.415 758.387 818.429 765.374 809.81 765.374 L270.19 765.374 C261.571 765.374 254.585 758.387 254.585 749.769 Z" class="cls-2"/>
+      </g>
+    </g>
+  </g>
+</svg>
