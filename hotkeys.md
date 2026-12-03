@@ -42,7 +42,7 @@ a click, or `Space` again closes it. Holding `Space` and pressing the key works 
 | `space p` | Paste image(s) from clipboard at the pointer | `paste` |
 | `space t` | Add a text note at the pointer | `add-note` |
 | `space f` | Add a frame (around the selection, if any) | `add-frame` |
-| `space y` | Copy the selection to the clipboard (also `ctrl+c`) | `copy` |
+| `space c` | Copy the selection to the clipboard (also `ctrl+c`) | `copy` |
 | `space d` | Delete selected elements | `delete-selection` |
 | `space a` | Arrange neatly (selection, a frame's members, or all) | `arrange` |
 | `space h` | Flip horizontal | `flip-horizontal` |

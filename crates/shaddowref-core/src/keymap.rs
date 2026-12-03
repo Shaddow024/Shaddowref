@@ -403,7 +403,7 @@ pub const DEFAULT_LEADER_BINDINGS: &[(&str, Action)] = &[
     ("p", Action::Paste),
     ("t", Action::AddNote),
     ("f", Action::AddFrame),
-    ("y", Action::Copy),
+    ("c", Action::Copy),
     ("d", Action::DeleteSelection),
     ("a", Action::Arrange),
     ("h", Action::FlipHorizontal),
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "i", "p", "t", "f", "y", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "i", "p", "t", "f", "c", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
                 "shift+s", "e",
             ]
         );
@@ -924,7 +924,8 @@ mod tests {
         assert_eq!(leader("v"), Some(Action::FlipVertical));
         assert_eq!(leader("a"), Some(Action::Arrange));
         assert_eq!(leader("i"), Some(Action::ImportImages));
-        assert_eq!(leader("y"), Some(Action::Copy));
+        assert_eq!(leader("c"), Some(Action::Copy));
+        assert_eq!(leader("y"), None);
         assert_eq!(leader("g"), Some(Action::ToggleGrid));
         assert_eq!(leader("x"), None);
         assert_eq!(leader("l"), None);
@@ -980,7 +981,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "i", "p", "t", "f", "y", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
+                "i", "p", "t", "f", "c", "d", "a", "h", "v", "g", "n", "o", "shift+o", "s",
                 "shift+s", "e",
             ]
         );

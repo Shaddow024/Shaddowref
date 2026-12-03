@@ -165,4 +165,3 @@ Environment: Arch/CachyOS, Rust 1.100, GTK 4.24, niri 26.04. gtk4-rs feature: `v
 - [x] M7b element system (`Item`/`ItemKind`), text notes, info bar, help overlay
 - [x] Frames and arrows (new `ItemKind` variants)
 - [x] M8 packaging: .desktop, metainfo, MIME type, install.sh, PKGBUILD, niri snippet, app icon (user-made, `data/icons/`)
-- [ ] Flatpak: socket under $XDG_RUNTIME_DIR/app/<id>/, read-only ~/.config/shaddowref, vendored crates

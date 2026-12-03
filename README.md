@@ -78,7 +78,7 @@ Shaddowref is single-instance: running it again while it's open adds the given i
 | All hotkeys | `?` or `F1` |
 
 Tap `Space` to open a command menu (Helix-style) in the bottom-right corner: add images (`i`), notes (`t`),
-frames (`f`), arrange (`a`), copy (`y`), toggle the grid (`g`), and below a separator the file actions
+frames (`f`), arrange (`a`), copy (`c`), toggle the grid (`g`), and below a separator the file actions
 (new, open, save, export …). Holding Shift makes keyboard pan/zoom finer,
 and holding Ctrl makes it coarser.
 

@@ -66,10 +66,14 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     spacer.set_hexpand(true);
     bar.append(&spacer);
 
-    let hint = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let hint = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     hint.add_css_class("modal-hint");
     hint.set_valign(gtk::Align::Center);
     hint.set_visible(false);
+    // Never wider than needed for a `…`: entries that don't fit are dropped from the end
+    // (and clipped), so a long hint can't make the window grow.
+    hint.set_layout_manager(Some(super::overflow_layout::OverflowLayout::default()));
+    hint.set_overflow(gtk::Overflow::Hidden);
     bar.append(&hint);
 
     let help = gtk::Button::with_label("?");
@@ -122,6 +126,9 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
         }
         for (key, verb) in &hint {
             parts.hint.append(&hint_item(key, verb));
+        }
+        if !hint.is_empty() {
+            parts.hint.append(&overflow_indicator(&hint));
         }
         parts.hint.set_visible(!hint.is_empty());
         parts.shown_hint.replace(hint);
@@ -235,6 +242,17 @@ fn hint_item(key: &str, verb: &str) -> gtk::Box {
     label.add_css_class("hint-verb");
     item.append(&label);
     item
+}
+
+/// Shown at the end of the hint when not every entry fits; its tooltip lists them all.
+fn overflow_indicator(hint: &[crate::canvas::HintItem]) -> gtk::Label {
+    let more = gtk::Label::new(Some("…"));
+    more.add_css_class("keycap");
+    more.set_widget_name(super::overflow_layout::INDICATOR_NAME);
+    more.set_valign(gtk::Align::Center);
+    let all: Vec<String> = hint.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    more.set_tooltip_text(Some(&all.join("\n")));
+    more
 }
 
 /// When an image was added, in local time: `2026-12-01 18:05`.

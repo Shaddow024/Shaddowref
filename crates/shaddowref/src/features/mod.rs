@@ -12,6 +12,7 @@ pub mod grid;
 pub mod help;
 pub mod info_bar;
 pub mod notes;
+pub mod overflow_layout;
 pub mod text_controls;
 pub mod text_style;
 

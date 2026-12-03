@@ -1,4 +1,4 @@
-//! Copy the selection to the clipboard (`space y`, `ctrl+c`). [`render`] is also used to
+//! Copy the selection to the clipboard (`space c`, `ctrl+c`). [`render`] is also used to
 //! drag an edited image out of the canvas (`features::drag_out`).
 //!
 //! - One unmodified image: its original bytes under their real MIME type (e.g. `image/jpeg`)
