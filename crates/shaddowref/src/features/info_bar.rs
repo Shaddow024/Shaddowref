@@ -4,6 +4,7 @@
 //! It never takes keyboard focus away from the canvas. It refreshes on
 //! [`CanvasWidget::connect_state_changed`].
 
+use super::overflow_layout::{OverflowLayout, RightFirstLayout};
 use crate::canvas::CanvasWidget;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -20,6 +21,8 @@ struct Parts {
     selection: gtk::Label,
     chips: gtk::Box,
     text_controls: gtk::Box,
+    /// The `?` button: hidden while a hint shows (it's no use mid-drag).
+    help: gtk::Button,
 }
 
 /// Height of the info bar in pixels (without its bottom border).
@@ -34,19 +37,29 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     // The bar itself never takes focus; its buttons are non-focusable too. (Not
     // `set_can_focus(false)`: that would also lock out the font-size field.)
     bar.set_focusable(false);
+    // Minimum width 0, and the hint on the right gets its space before the left part.
+    bar.set_layout_manager(Some(RightFirstLayout::new(8)));
+    bar.set_overflow(gtk::Overflow::Hidden);
+
+    // Everything left of the hint. Its minimum width is 0: entries that don't fit are dropped
+    // from the end (and clipped), so what is selected never makes the window grow.
+    let left = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    left.set_layout_manager(Some(OverflowLayout::new(8)));
+    left.set_overflow(gtk::Overflow::Hidden);
+    bar.append(&left);
 
     let file = gtk::Label::new(None);
     file.add_css_class("file-name");
     file.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     file.set_max_width_chars(40);
-    bar.append(&file);
+    left.append(&file);
 
     let sep = gtk::Separator::new(gtk::Orientation::Vertical);
-    bar.append(&sep);
+    left.append(&sep);
 
     let selection = gtk::Label::new(None);
     selection.add_css_class("selection");
-    bar.append(&selection);
+    left.append(&selection);
 
     // Reserved slot for the notes feature (font size / bold / underline controls).
     let text_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -55,24 +68,20 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
     text_controls.set_visible(false);
     text_controls.set_valign(gtk::Align::Center);
     crate::features::text_controls::populate(canvas, &text_controls);
-    bar.append(&text_controls);
+    left.append(&text_controls);
 
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     chips.add_css_class("chips");
     chips.set_valign(gtk::Align::Center);
-    bar.append(&chips);
-
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    bar.append(&spacer);
+    left.append(&chips);
 
     let hint = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     hint.add_css_class("modal-hint");
     hint.set_valign(gtk::Align::Center);
     hint.set_visible(false);
-    // Never wider than needed for a `…`: entries that don't fit are dropped from the end
-    // (and clipped), so a long hint can't make the window grow.
-    hint.set_layout_manager(Some(super::overflow_layout::OverflowLayout::default()));
+    // Entries that don't fit are dropped from the end (and clipped) for a `…`, so a long hint
+    // can't make the window grow.
+    hint.set_layout_manager(Some(OverflowLayout::new(12)));
     hint.set_overflow(gtk::Overflow::Hidden);
     bar.append(&hint);
 
@@ -102,6 +111,7 @@ pub fn build(canvas: &CanvasWidget) -> gtk::Widget {
         selection,
         chips,
         text_controls,
+        help,
     });
     refresh(canvas, &parts);
 
@@ -131,6 +141,7 @@ fn refresh(canvas: &CanvasWidget, parts: &Parts) {
             parts.hint.append(&overflow_indicator(&hint));
         }
         parts.hint.set_visible(!hint.is_empty());
+        parts.help.set_visible(hint.is_empty());
         parts.shown_hint.replace(hint);
     }
 
